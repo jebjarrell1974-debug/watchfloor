@@ -1,0 +1,5 @@
+config.json
+private/
+data/
+demo-data/
+node_modules/

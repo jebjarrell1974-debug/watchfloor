@@ -1,0 +1,8 @@
+{
+  "contact": "you@example.com",
+  "port": 7788,
+  "host": "127.0.0.1",
+  "minutes": 30,
+  "certstream": "",
+  "skip": []
+}

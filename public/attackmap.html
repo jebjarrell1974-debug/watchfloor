@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>WATCHFLOOR // ATTACK MAP</title>
+<style>
+:root{
+  --void:#07040e; --ground:#0d0718; --panel:#130b22; --panel2:#1a1030;
+  --line:#2a1a47; --line2:#3d2866; --glow:#7c3aed;
+  --pur:#a855f7; --pur-d:#6d28d9; --pur-l:#c9a2ff;
+  --grn:#2bff9e; --grn-d:#0f8f58; --grn-l:#9effd4;
+  --fg:#e9e2f7; --fg2:#b3a4cf; --dim:#8577a8;
+  --crit:#ff2d6f; --high:#ff8a3d; --med:#ffd93d; --low:#2bff9e; --info:#7cc4ff;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--void);color:var(--fg);font:400 13px/1.45 var(--mono);
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+#shell{height:100%;display:grid;grid-template-rows:auto 1fr auto auto}
+
+/* right rail: the two rankings, kept visually distinct so they are never read
+   as one number. Hidden in embed mode — the floor's pane has no room. */
+#rail{position:absolute;right:10px;top:26px;width:236px;display:flex;
+  flex-direction:column;gap:9px;pointer-events:none}
+.rbox{background:#0b0718d9;border:1px solid var(--line2);border-radius:3px;padding:8px 9px}
+.rbox h3{margin:0 0 2px;font-size:10.5px;letter-spacing:.14em;font-weight:800}
+.rsub{font-size:8.5px;line-height:1.35;color:var(--dim);margin-bottom:6px;letter-spacing:.02em}
+.rrow{display:grid;grid-template-columns:11px 1fr 52px 30px;gap:5px;align-items:center;
+  font-size:10px;padding:1.5px 0}
+.rk{color:var(--dim)}
+.rcc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg2)}
+.rbar{height:4px;background:#1c1230;border-radius:2px;overflow:hidden}
+.rbar i{display:block;height:4px}
+.rn{text-align:right;color:var(--fg);font-weight:600}
+.rempty{font-size:9px;color:var(--dim);line-height:1.4}
+.rnote{font-size:8.5px;line-height:1.45;color:var(--dim);padding:0 2px}
+
+/* daily band */
+#bandwrap{height:120px;border-top:1px solid var(--line2);background:var(--ground);
+  display:flex;flex-direction:column;min-height:0}
+.bandhdr{display:flex;align-items:center;justify-content:space-between;
+  padding:4px 10px 2px;font-size:9.5px;letter-spacing:.14em;color:var(--pur-l);font-weight:700}
+.brange{color:var(--dim);font-weight:400;letter-spacing:.04em}
+#band{flex:1;width:100%;min-height:0;display:block}
+
+/* header */
+#top{display:flex;align-items:center;gap:14px;padding:8px 14px;
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border-bottom:1px solid var(--line2);flex-wrap:wrap}
+#top .brand{font-weight:800;letter-spacing:.14em;color:var(--pur-l);font-size:13px}
+#top .sep{width:1px;height:16px;background:var(--line2)}
+.chip{font-size:11px;letter-spacing:.08em;color:var(--fg2);
+  border:1px solid var(--line2);border-radius:3px;padding:2px 7px;background:#0005}
+.chip b{color:var(--grn);font-weight:700}
+.chip.warn b{color:var(--med)}
+#clock{margin-left:auto;font-size:15px;font-weight:700;color:var(--grn);letter-spacing:.06em}
+
+/* map */
+#mapwrap{position:relative;min-height:0;
+  background:radial-gradient(ellipse at 50% 45%,#120a24,#07040e 72%)}
+#map{position:absolute;inset:0;width:100%;height:100%;display:block}
+#legend{position:absolute;left:12px;bottom:10px;display:flex;flex-direction:column;gap:5px;
+  font-size:10.5px;letter-spacing:.05em;color:var(--fg2);pointer-events:none}
+#legend div{display:flex;align-items:center;gap:7px}
+#legend i{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+#honest{position:absolute;right:12px;bottom:10px;max-width:290px;text-align:right;
+  font-size:10px;line-height:1.5;color:var(--dim);pointer-events:none}
+#scrub{position:absolute;left:12px;right:12px;top:10px;height:3px;
+  background:var(--line);border-radius:2px;overflow:hidden}
+#scrubfill{height:100%;width:0;background:linear-gradient(90deg,var(--pur-d),var(--grn));
+  box-shadow:0 0 8px var(--grn)}
+#loading{position:absolute;inset:0;display:grid;place-items:center;
+  color:var(--dim);letter-spacing:.14em;font-size:12px}
+
+/* ticker */
+#tick{height:42px;display:flex;align-items:center;gap:0;overflow:hidden;
+  background:linear-gradient(180deg,var(--panel),var(--ground));
+  border-top:1px solid var(--line2);position:relative}
+#ticklabel{flex:none;padding:0 12px;height:100%;display:flex;align-items:center;
+  background:var(--pur-d);color:#fff;font-weight:800;font-size:11px;letter-spacing:.16em;z-index:2}
+#tickrail{flex:1;overflow:hidden;position:relative;height:100%}
+#tickrow{position:absolute;inset:0;display:flex;align-items:center;gap:30px;
+  white-space:nowrap;will-change:transform}
+.tkitem{font-size:12.5px;letter-spacing:.03em;display:inline-flex;align-items:center;gap:8px}
+.tkitem i{width:7px;height:7px;border-radius:50%;flex:none}
+.tkitem b{font-weight:700}
+.tkitem span{color:var(--dim)}
+
+/* embed mode: dropped into the watch floor's own pane, which supplies its own
+   header and ticker. Chrome off, map only. */
+html.embed,html.embed body{background:transparent}
+html.embed #top,html.embed #tick,html.embed #honest,
+html.embed #rail,html.embed #bandwrap{display:none}
+/* Two traps here, both hit live:
+   1. With #top and #tick removed, #mapwrap becomes the first grid item and lands
+      in the `auto` row, collapsing to 0px. Hence the single 1fr row.
+   2. height:100% on html/body resolved to 0 inside the pane's iframe, so the
+      whole document was 0px tall. Anchoring to the viewport sidesteps the
+      percentage chain entirely and cannot collapse. */
+html.embed #shell{position:fixed;inset:0;height:auto;grid-template-rows:1fr}
+html.embed #mapwrap{background:radial-gradient(ellipse at 50% 45%,#120a24,#07040e 72%)}
+html.embed #legend{font-size:9px;gap:3px;left:7px;bottom:5px}
+html.embed #legend i{width:7px;height:7px}
+#legend .out{display:none;font-size:14px;color:#eef3ff}
+#legend .out i{background:none;border:1.5px dashed #eef3ff;width:12px;height:12px}
+html.embed #scrub{left:7px;right:7px;top:5px;height:2px}
+</style>
+<script>
+  if (new URLSearchParams(location.search).get("embed") === "1")
+    document.documentElement.classList.add("embed");
+</script>
+</head>
+<body>
+<div id="shell">
+
+  <div id="top">
+    <span class="brand">WATCHFLOOR // ATTACK MAP</span>
+    <span class="sep"></span>
+    <span class="chip" id="winpick">WINDOW
+      <b data-h="24">24H</b> <b data-h="72">72H</b> <b data-h="168">7D</b></span>
+    <span class="chip">EVENTS <b id="cEvt">—</b></span>
+    <span class="chip">COUNTRIES <b id="cCtry">—</b></span>
+    <span class="chip warn" id="cUnd" title="Rows whose feed carried no publication date. Laid evenly across the window rather than pinned to the sweep time.">UNDATED <b>—</b></span>
+    <span class="chip warn" id="cUnattrib" title="Ransomware claims with no victim country stated. Counted, never placed on the map.">UNATTRIBUTED <b>—</b></span>
+    <span class="chip" id="shadeToggle">SHADE
+      <b data-mode="attacked">ATTACKED</b> <b data-mode="attackers">ATTACKERS</b></span>
+    <span class="chip" id="cSwept">SWEPT <b>—</b></span>
+    <span id="clock">--:--</span>
+  </div>
+
+  <div id="mapwrap">
+    <canvas id="map"></canvas>
+    <div id="scrub"><div id="scrubfill"></div></div>
+    <div id="legend">
+      <div><i style="background:var(--crit)"></i> RANSOMWARE CLAIM &mdash; impact on victim country</div>
+      <div><i style="background:var(--high)"></i> <span id="c2leg">BOTNET C2 &mdash; hosting country</span></div>
+      <div><i style="background:var(--info)"></i> CERT ADVISORY &mdash; issuing country</div>
+      <div><i style="background:var(--pur-l)"></i> CONVERGENCE &mdash; two CERTs, same topic</div>
+      <div class="out" id="outleg"><i></i> INTERNET DROP, cause unknown (IODA)</div>
+    </div>
+    <div id="honest">
+      Every mark is a row from a live feed &mdash; nothing is simulated.
+      Hosting country is not attacker location. Ransomware actors have no
+      reliable geography, so claims are drawn as impacts on the victim,
+      never as arcs from an invented source.
+    </div>
+    <div id="loading">LOADING WORLD&hellip;</div>
+
+    <div id="rail">
+      <div class="rbox">
+        <h3 style="color:var(--high)">TOP ATTACKERS</h3>
+        <div class="rsub" id="srcAttackers">&mdash;</div>
+        <div id="listAttackers"></div>
+      </div>
+      <div class="rbox">
+        <h3 style="color:var(--crit)">TOP ATTACKED</h3>
+        <div class="rsub">ransomware victim countries &middot; <a href="https://www.ransomware.live" target="_blank" rel="noopener" style="color:inherit;pointer-events:auto">Ransomware.live</a></div>
+        <div id="listAttacked"></div>
+      </div>
+      <div class="rnote">
+        Two different feeds, never merged. An AS country is where a netblock is
+        registered, not where a person is. A victim claim is the actor&rsquo;s word.
+      </div>
+    </div>
+
+  </div>
+
+  <div id="bandwrap">
+    <div class="bandhdr">
+      <span>DAILY VOLUME</span>
+      <span id="bandRange" class="brange">&mdash;</span>
+    </div>
+    <canvas id="band"></canvas>
+  </div>
+
+  <div id="tick">
+    <div id="ticklabel">LIVE</div>
+    <div id="tickrail"><div id="tickrow"></div></div>
+  </div>
+
+</div>
+
+<script src="/vendor/d3.min.js"></script>
+<script src="/vendor/topojson-client.min.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const LOOP_MS = 90000;            // 24h of events compressed into 90s
+/* A mark should stay visible for ~8 SECONDS OF WALL CLOCK. The playhead runs in
+   event-time (days, compressed), so the trail has to be computed as a fraction of
+   the loop, never as a fixed millisecond count. Getting this wrong makes every
+   mark flash for microseconds and the map looks dead. */
+const TRAIL_REAL = 8000;
+let TRAIL = 1;                    // recomputed per window in pickWindow()
+
+const C = {
+  crit: "#ff2d6f", high: "#ff8a3d", info: "#7cc4ff",
+  pur:  "#c9a2ff", purd: "#6d28d9", line: "#2a1a47", line2: "#3d2866",
+  land: "#1a1030", landEdge: "#3d2866", dim: "#8577a8",
+};
+
+let cv, cx, proj, path, W = 0, H = 0, DPR = 1;
+let land = null, centroid = new Map(), nameOf = new Map(), featByCc = new Map();
+let TOP_ATTACKERS = [], TOP_ATTACKED = [], SHADE_MODE = "attacked";
+let shadeMax = 1, HISTORY = [], ATTACKERS_SRC = "none";
+let EVENTS = [], C2 = [], ARCS = [], T0 = 0, T1 = 0, started = 0, UNDATED = 0;
+let TIMED = [], WIN_H = 168;  // measured: 24h = 13 countries, 72h = 35, 7d = 37.
+let tickItems = [], tickX = 0, lastFrame = 0;
+
+/* ─────────── geometry ─────────── */
+function resize() {
+  const r = $("mapwrap").getBoundingClientRect();
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(1, r.width); H = Math.max(1, r.height);
+  cv.width = W * DPR; cv.height = H * DPR;
+  cv.style.width = W + "px"; cv.style.height = H + "px";
+  cx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (proj) { proj.fitExtent([[8, 14], [W - 8, H - 26]], { type: "Sphere" }); }
+}
+
+/* ─────────── data ─────────── */
+const HOUR = 3600000;
+const parseT = (s) => { if (!s) return null; const t = Date.parse(s); return Number.isFinite(t) ? t : null; };
+
+async function boot() {
+  cv = $("map"); cx = cv.getContext("2d");
+  proj = d3.geoNaturalEarth1().precision(0.4);
+  path = d3.geoPath(proj, cx);
+  resize();
+  if (window.ResizeObserver) new ResizeObserver(resize).observe($("mapwrap"));
+  window.addEventListener("resize", resize);
+  // Embedded in the floor's pane, this boots before the parent has finished
+  // laying out, so the first measurement can be the canvas default (300x150)
+  // and the map renders into a stale buffer. Re-measure a few times early.
+  [120, 500, 1500, 4000].forEach((ms) => setTimeout(resize, ms));
+
+  let geo, state, conv;
+  try {
+    [geo, state, conv] = await Promise.all([
+      fetch("/api/geo").then((r) => r.json()),
+      fetch("/api/state").then((r) => r.json()),
+      fetch("/api/converge").then((r) => r.json()).catch(() => ({ topics: [] })),
+    ]);
+  } catch (e) {
+    $("loading").textContent = "FEED UNREACHABLE — " + e.message;
+    return;
+  }
+
+  buildWorld(geo);
+  buildArcs(conv);
+  buildEvents(state);
+  buildRankings(state);
+  wireShadeToggle();
+  $("loading").remove();
+  started = performance.now();
+  requestAnimationFrame(frame);
+}
+
+function buildWorld(geo) {
+  const topo = geo.topology, iso = geo.iso || {};
+  const obj = topo.objects.countries || topo.objects[Object.keys(topo.objects)[0]];
+  land = topojson.feature(topo, obj);
+  const byNum = new Map();
+  for (const f of land.features) {
+    try { byNum.set(String(+f.id), d3.geoCentroid(f)); } catch {}
+  }
+  // ISO2 -> centroid, using the numeric ids the topology actually carries
+  const featNum = new Map();
+  for (const f of land.features) featNum.set(String(+f.id), f);
+  for (const [cc, rec] of Object.entries(iso)) {
+    const c = byNum.get(String(+rec.n));
+    if (c) { centroid.set(cc, c); nameOf.set(cc, rec.name); }
+    const f = featNum.get(String(+rec.n));
+    if (f) featByCc.set(cc, f);   // for choropleth shading
+  }
+}
+
+/* Two rankings, kept apart on purpose. Vendor maps show TOP ATTACKERS beside TOP
+   ATTACKED because they own sensors at both ends. This doesn't, so the two sides come
+   from different feeds and are labelled as such — never merged into one number.
+     attacked  = ransomware victim countries (ransomware.live)
+     attackers = AS-registration country of the IPs SANS ISC sees attacking,
+                 weighted by attack volume; falls back to botnet C2 hosting.
+   ⚠️ Both are proxies. A victim claim is the actor's word. An AS country is where
+   the netblock is registered, not where a human sits. Shown, not laundered. */
+function buildRankings(st) {
+  const arr = (x) => Array.isArray(x) ? x : [];
+  const clean = (list) => arr(list)
+    .filter((e) => e && e.k && e.k !== "??" && e.k !== "--")
+    .map((e) => ({ cc: e.k, n: +e.n || 0 }))
+    .filter((e) => e.n > 0);
+
+  TOP_ATTACKED = clean(st.ransom?.byCountry);
+
+  const iscBy = clean(st.isc?.byCountry);
+  if (iscBy.length) { TOP_ATTACKERS = iscBy; ATTACKERS_SRC = "SANS ISC · by attack volume"; }
+  else {
+    const c2 = clean(st.feodo?.byCountry);
+    if (c2.length) { TOP_ATTACKERS = c2; ATTACKERS_SRC = "botnet C2 hosting (ISC geo not in this sweep)"; }
+    else { TOP_ATTACKERS = []; ATTACKERS_SRC = "none"; }
+  }
+
+  const unattrib = arr(st.ransom?.byCountry).find((e) => e && (e.k === "??" || e.k === "--"));
+  const el = $("cUnattrib");
+  if (el) el.innerHTML = "UNATTRIBUTED <b>" + (unattrib ? unattrib.n : 0) + "</b>";
+
+  HISTORY = arr(st.history).filter((h) => h && h.day);
+  paintRankings();
+  computeShade();
+}
+
+let SHADE = new Map();
+function computeShade() {
+  const src = SHADE_MODE === "attackers" ? TOP_ATTACKERS : TOP_ATTACKED;
+  SHADE = new Map(src.map((e) => [e.cc, e.n]));
+  shadeMax = Math.max(1, ...src.map((e) => e.n));
+  const t = $("shadeToggle");
+  if (t) t.querySelectorAll("b").forEach((b) => {
+    const on = b.dataset.mode === SHADE_MODE;
+    b.style.color = on ? (SHADE_MODE === "attackers" ? C.high : C.crit) : C.dim;
+    b.style.textDecoration = on ? "underline" : "none";
+  });
+}
+
+function paintRankings() {
+  const row = (e, max, color, rank) => {
+    const pct = Math.round((e.n / max) * 100);
+    return '<div class="rrow"><span class="rk">' + rank + '</span>' +
+      '<span class="rcc">' + esc(nameOf.get(e.cc) || e.cc) + '</span>' +
+      '<span class="rbar"><i style="width:' + pct + '%;background:' + color + '"></i></span>' +
+      '<span class="rn">' + e.n + '</span></div>';
+  };
+  const fill = (id, list, color, emptyMsg) => {
+    const el = $(id); if (!el) return;
+    if (!list.length) { el.innerHTML = '<div class="rempty">' + esc(emptyMsg) + '</div>'; return; }
+    const max = Math.max(1, ...list.map((e) => e.n));
+    el.innerHTML = list.slice(0, 6).map((e, i) => row(e, max, color, i + 1)).join("");
+  };
+  fill("listAttackers", TOP_ATTACKERS, C.high,
+    "No attacker geography in this sweep.");
+  fill("listAttacked", TOP_ATTACKED, C.crit, "No victim countries in this sweep.");
+  const s = $("srcAttackers"); if (s) s.textContent = ATTACKERS_SRC;
+}
+
+/* Convergence: several national CERTs, independently, on the same topic.
+   The link is real and traceable — topic + the agencies that published it.
+   CVE-matching was tried first and produced nothing: only 1 of 90 advisories
+   carries a CVE in its title, so there is nothing to join on. */
+function buildArcs(conv) {
+  const seen = new Set();
+  for (const topic of (conv?.topics || [])) {
+    const ccs = [...new Set((topic.items || []).map((i) => i.cc).filter(Boolean))]
+      .filter((cc) => centroid.has(cc));
+    if (ccs.length < 2) continue;
+    const agencies = [...new Set((topic.items || []).map((i) => i.agency).filter(Boolean))];
+    for (let i = 0; i < ccs.length; i++) for (let j = i + 1; j < ccs.length; j++) {
+      const key = topic.topic + "|" + [ccs[i], ccs[j]].sort().join("");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ARCS.push({
+        from: centroid.get(ccs[i]), to: centroid.get(ccs[j]),
+        a: ccs[i], b: ccs[j], score: topic.score || 0,
+        label: String(topic.topic || "").toUpperCase(),
+        detail: agencies.slice(0, 3).join(" · ") + (agencies.length > 3 ? " +" + (agencies.length - 3) : ""),
+      });
+    }
+  }
+  ARCS.sort((x, y) => y.score - x.score);
+  ARCS = ARCS.slice(0, 90);
+}
+
+function buildEvents(st) {
+  const timed = [];
+
+  // 1. Ransomware claims -> impact on the VICTIM country. Real target, no invented source.
+  for (const r of (st.ransom?.rows || [])) {
+    const cc = r.country, c = centroid.get(cc);
+    if (!c) continue;
+    const t = parseT(r.attacked) ?? parseT(r.discovered);
+    if (t == null) continue;
+    timed.push({ t, kind: "ran", cc, ll: c, color: C.crit,
+      label: (r.group || "unknown").toUpperCase(),
+      detail: (r.victim || "undisclosed") + (r.sector ? " · " + r.sector : "") });
+  }
+
+  // 2. CERT advisories -> pulse at the ISSUING country. Real publisher, real time.
+  // Some CERT feeds carry no publication date, so the collector stamps those rows
+  // with the sweep time. That is not when they were published, and pinning 17 of
+  // them to one instant would be a lie told twice: once about the time, once about
+  // the burst. They are flagged undated here and laid out across the window below.
+  const sweepT = parseT(st.collectedAt) ?? Date.now();
+  const adv = [];
+  for (const a of (st.advisories?.rows || [])) {
+    const cc = a.cc, c = centroid.get(cc);
+    const t = parseT(a.publishedAt);
+    if (!c || t == null) continue;
+    const e = { t, kind: "adv", cc, ll: c, color: C.info,
+      undated: Math.abs(t - sweepT) < 120000,
+      label: a.agency || cc, detail: (a.title || "").slice(0, 96), cves: a.cves || [] };
+    adv.push(e); timed.push(e);
+  }
+
+  // 3. Convergence arcs are built separately, from /api/converge (see buildArcs).
+
+  // 4. Botnet C2 -> persistent infrastructure markers, not timed events.
+  for (const f of (st.feodo?.rows || [])) {
+    const c = centroid.get(f.country);
+    if (!c) continue;
+    C2.push({ ll: c, cc: f.country, malware: f.malware || "C2", ip: f.ip });
+  }
+
+  TIMED = timed;
+  pickWindow();
+  wireWindowPicker();
+}
+
+/* The window is the user's call, labelled honestly, never silently stretched. */
+function wireWindowPicker() {
+  const box = $("winpick");
+  box.querySelectorAll("b").forEach((b) => {
+    b.style.cursor = "pointer";
+    b.onclick = () => { WIN_H = +b.dataset.h; pickWindow(); started = performance.now(); };
+  });
+  const paint = () => box.querySelectorAll("b").forEach((b) => {
+    const on = +b.dataset.h === WIN_H;
+    b.style.color = on ? "var(--grn)" : "var(--dim)";
+    b.style.textDecoration = on ? "underline" : "none";
+  });
+  box.addEventListener("click", () => setTimeout(paint, 0));
+  paint();
+  window.__paintWin = paint;
+}
+function pickWindow() {
+  const now = Date.now();
+  const cut = now - WIN_H * HOUR;
+  const kept = TIMED.filter((e) => e.t >= cut && e.t <= now + HOUR);
+  T0 = cut; T1 = now;
+  const span = Math.max(1, T1 - T0);
+  TRAIL = (TRAIL_REAL / LOOP_MS) * span;   // 8s of wall clock, in event-time
+  const spread = (arr) => arr.forEach((x, i) => {
+    x.t = T0 + ((i + 0.5) / arr.length) * span + (Math.random() - 0.5) * (span / arr.length) * 0.6;
+  });
+
+  // Undated rows get laid evenly across the window instead of pretending to a
+  // moment they never had. Dated rows keep their real time, untouched.
+  const undated = kept.filter((e) => e.undated);
+  spread(undated);
+  EVENTS = kept.sort((a, b) => a.t - b.t);
+
+  // Convergence is a standing state, not a timestamped event — same treatment.
+  spread(ARCS);
+  ARCS.sort((a, b) => a.t - b.t);
+  UNDATED = undated.length;
+
+  const ccs = new Set(EVENTS.map((e) => e.cc));
+  if (window.__paintWin) window.__paintWin();
+  $("cEvt").textContent = EVENTS.length + ARCS.length;
+  $("cCtry").textContent = ccs.size;
+  $("cUnd").innerHTML = "UNDATED <b>" + (UNDATED + ARCS.length) + "</b>";
+  buildTicker();
+}
+
+/* ─────────── animation ─────────── */
+function playhead(nowMs) {
+  const p = ((nowMs - started) % LOOP_MS) / LOOP_MS;
+  return { p, t: T0 + p * (T1 - T0) };
+}
+
+function frame(ts) {
+  const { p, t } = playhead(ts);
+  $("scrubfill").style.width = (p * 100).toFixed(2) + "%";
+  $("clock").textContent = new Date(t).toISOString().slice(11, 16) + "Z";
+
+  cx.clearRect(0, 0, W, H);
+  drawWorld();
+  drawC2(ts);
+  drawArcs(t);
+  drawEvents(t);
+  drawOutages();
+
+  advanceTicker(ts);
+  requestAnimationFrame(frame);
+}
+
+/* ─────────── drawing ─────────── */
+function drawWorld() {
+  cx.save();
+  cx.beginPath(); path({ type: "Sphere" });
+  cx.fillStyle = "#0a0616"; cx.fill();
+  cx.beginPath(); path(d3.geoGraticule10());
+  cx.strokeStyle = C.line; cx.lineWidth = 0.5; cx.globalAlpha = 0.55; cx.stroke();
+  cx.globalAlpha = 1;
+  cx.beginPath(); path(land);
+  cx.fillStyle = C.land; cx.fill();
+
+  // Choropleth: countries fill by volume, so concentration reads at a glance.
+  // Only countries present in the current ranking are shaded; everything else
+  // keeps the base land colour rather than being tinted to imply a zero reading.
+  if (SHADE.size) {
+    const hot = SHADE_MODE === "attackers" ? [255, 138, 61] : [255, 45, 111];
+    for (const [cc, n] of SHADE) {
+      const f = featByCc.get(cc); if (!f) continue;
+      const k = Math.sqrt(n / shadeMax);           // sqrt so small values stay visible
+      cx.beginPath(); path(f);
+      cx.fillStyle = "rgba(" + hot[0] + "," + hot[1] + "," + hot[2] + "," + (0.12 + k * 0.5).toFixed(3) + ")";
+      cx.fill();
+    }
+  }
+
+  cx.beginPath(); path(land);
+  cx.strokeStyle = C.landEdge; cx.lineWidth = 0.6; cx.stroke();
+  cx.restore();
+}
+
+/* The daily band. It is DAILY because history.json is one row per day — drawing it at a finer
+   grain would be inventing resolution we do not have. Labelled in days for that
+   reason. Each lane is independently normalised: this is shape over time, not
+   magnitude between lanes. */
+const BAND_LANES = [
+  { key: "ransomClaims",  label: "RANSOMWARE CLAIMS", color: "#ff2d6f" },
+  { key: "kevAdded7",     label: "KEV ADDED (7d)",    color: "#ff8a3d" },
+  { key: "criticalCves7", label: "CRITICAL CVEs (7d)", color: "#ffd93d" },
+  { key: "c2Online",      label: "C2 (FEODO)",         color: "#7cc4ff" },
+];
+
+function drawBand() {
+  const c = $("band"); if (!c || !HISTORY.length) return;
+  const b = c.getContext("2d");
+  const r = c.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) {
+    c.width = Math.max(1, Math.round(r.width * dpr));
+    c.height = Math.max(1, Math.round(r.height * dpr));
+  }
+  b.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = r.width, h = r.height;
+  b.clearRect(0, 0, w, h);
+
+  const laneH = h / BAND_LANES.length;
+  const padL = 128, padR = 8;
+  const plotW = Math.max(10, w - padL - padR);
+  const n = HISTORY.length;
+
+  BAND_LANES.forEach((lane, li) => {
+    const y0 = li * laneH, y1 = y0 + laneH;
+    const vals = HISTORY.map((d) => +d[lane.key] || 0);
+    const max = Math.max(1, ...vals);
+
+    b.globalAlpha = 0.35;
+    b.beginPath(); b.moveTo(0, y1 - 0.5); b.lineTo(w, y1 - 0.5);
+    b.strokeStyle = C.line; b.lineWidth = 1; b.stroke();
+    b.globalAlpha = 1;
+
+    b.font = "600 9px ui-monospace,Menlo,Consolas,monospace";
+    b.fillStyle = lane.color; b.textAlign = "left";
+    b.fillText(lane.label, 8, y0 + laneH / 2 + 3);
+
+    const bw = plotW / n;
+    for (let i = 0; i < n; i++) {
+      const v = vals[i] / max;
+      const bh = Math.max(1, v * (laneH - 9));
+      b.globalAlpha = 0.25 + v * 0.7;
+      b.fillStyle = lane.color;
+      b.fillRect(padL + i * bw, y1 - 4 - bh, Math.max(1, bw - 1), bh);
+    }
+    b.globalAlpha = 1;
+    b.font = "600 9px ui-monospace,Menlo,Consolas,monospace";
+    b.fillStyle = C.dim; b.textAlign = "right";
+    b.fillText(String(vals[n - 1]), w - 2, y0 + 10);
+  });
+
+  const lbl = $("bandRange");
+  if (lbl) lbl.textContent = HISTORY[0].day + "  →  " + HISTORY[n - 1].day + "  ·  " + n + " days";
+}
+
+function wireShadeToggle() {
+  const t = $("shadeToggle"); if (!t) return;
+  t.querySelectorAll("b").forEach((b) => {
+    b.style.cursor = "pointer";
+    b.onclick = () => { SHADE_MODE = b.dataset.mode; computeShade(); };
+  });
+  computeShade();
+  drawBand();
+  window.addEventListener("resize", drawBand);
+}
+
+function dot(ll, r, color, alpha) {
+  const q = proj(ll); if (!q) return null;
+  cx.globalAlpha = alpha;
+  cx.beginPath(); cx.arc(q[0], q[1], r, 0, Math.PI * 2);
+  cx.fillStyle = color; cx.fill();
+  cx.globalAlpha = 1;
+  return q;
+}
+
+function ring(ll, r, color, alpha, lw) {
+  const q = proj(ll); if (!q) return null;
+  cx.globalAlpha = alpha;
+  cx.beginPath(); cx.arc(q[0], q[1], r, 0, Math.PI * 2);
+  cx.strokeStyle = color; cx.lineWidth = lw || 1.4; cx.stroke();
+  cx.globalAlpha = 1;
+  return q;
+}
+
+/* C2 infrastructure: always present, slow breathing pulse. */
+let BOT = null;   // [{ k: country, n: IPs }] from the 30-day list, one dot per country
+function drawC2(ts) {
+  const b = 0.5 + 0.5 * Math.sin(ts / 900);
+  if (BOT) {
+    for (const c of BOT) {
+      const ll = centroid.get(c.k); if (!ll) continue;
+      const r = 2 + Math.min(6, Math.sqrt(c.n) * 0.8);
+      dot(ll, r, C.high, 0.85);
+      ring(ll, r + 2 + b * 4, C.high, 0.10 + b * 0.18, 1);
+    }
+    return;
+  }
+  for (const n of C2) {
+    dot(n.ll, 2.2, C.high, 0.85);
+    ring(n.ll, 4 + b * 4, C.high, 0.10 + b * 0.18, 1);
+  }
+}
+
+/* Convergence arcs: great-circle between two CERT countries on one CVE. */
+function drawArcs(t) {
+  const life = TRAIL * 1.6;
+  for (const a of ARCS) {
+    const age = t - a.t;
+    if (age < 0 || age > life) continue;
+    const k = age / life;
+    const grow = Math.min(1, k * 2.4);
+    const line = d3.geoInterpolate(a.from, a.to);
+    cx.beginPath();
+    const steps = 48;
+    for (let i = 0; i <= steps * grow; i++) {
+      const q = proj(line(i / steps)); if (!q) continue;
+      i === 0 ? cx.moveTo(q[0], q[1]) : cx.lineTo(q[0], q[1]);
+    }
+    cx.globalAlpha = 0.75 * (1 - k);
+    cx.strokeStyle = C.pur; cx.lineWidth = 1.2;
+    cx.shadowBlur = 8; cx.shadowColor = C.pur;
+    cx.stroke();
+    cx.shadowBlur = 0; cx.globalAlpha = 1;
+    if (grow >= 1) dot(a.to, 1.8, C.pur, 0.8 * (1 - k));
+  }
+}
+
+/* Timed events: expanding impact ring + label as the playhead passes. */
+function drawEvents(t) {
+  // Scars: everything the playhead has already passed stays faintly lit, so the
+  // map fills in as the 24 hours play out and resets when the loop restarts.
+  for (const e of EVENTS) {
+    if (e.t > t) continue;
+    const q = proj(e.ll); if (!q) continue;
+    cx.globalAlpha = 0.3;
+    cx.beginPath(); cx.arc(q[0], q[1], e.kind === "ran" ? 2.6 : 1.8, 0, Math.PI * 2);
+    cx.fillStyle = e.color; cx.fill();
+    cx.globalAlpha = 1;
+  }
+  for (const e of EVENTS) {
+    const age = t - e.t;
+    if (age < 0 || age > TRAIL) continue;
+    const k = age / TRAIL;
+    const big = e.kind === "ran";
+    const r = (big ? 3 : 2) + k * (big ? 26 : 14);
+    ring(e.ll, r, e.color, (1 - k) * 0.75, big ? 1.8 : 1.1);
+    if (k < 0.45) ring(e.ll, r * 0.55, e.color, (1 - k / 0.45) * 0.45, 1);
+    dot(e.ll, big ? 2.6 : 1.9, e.color, Math.max(0, 1 - k * 1.3));
+
+    if (k < 0.5) {
+      const q = proj(e.ll); if (!q) continue;
+      cx.globalAlpha = Math.max(0, 1 - k / 0.5) * 0.9;
+      cx.font = "600 10px ui-monospace,Menlo,Consolas,monospace";
+      cx.fillStyle = e.color;
+      cx.textAlign = q[0] > W - 150 ? "right" : "left";
+      const dx = q[0] > W - 150 ? -8 : 8;
+      cx.fillText(e.label, q[0] + dx, q[1] - 6);
+      cx.globalAlpha = 1;
+    }
+  }
+}
+
+/* ─────────── ticker ─────────── */
+function buildTicker() {
+  const all = EVENTS.map((e) => ({
+    t: e.t, color: e.color,
+    tag: e.kind === "ran" ? "RANSOMWARE" : "ADVISORY",
+    main: e.label, sub: e.detail, cc: e.cc,
+  })).concat(ARCS.map((a) => ({
+    t: a.t, color: C.pur, tag: "CONVERGENCE",
+    main: a.label + " · " + a.a + "↔" + a.b, sub: a.detail, cc: "",
+  })));
+  all.sort((a, b) => b.t - a.t);
+  tickItems = all.slice(0, 80);
+
+  const row = $("tickrow");
+  row.innerHTML = "";
+  const make = () => tickItems.map((i) => {
+    const hhmm = new Date(i.t).toISOString().slice(11, 16);
+    const where = i.cc ? " · " + (nameOf.get(i.cc) || i.cc) : "";
+    return '<span class="tkitem"><i style="background:' + i.color + '"></i>' +
+      '<span>' + hhmm + 'Z</span><b style="color:' + i.color + '">' + esc(i.tag) + '</b>' +
+      '<span>' + esc(i.main) + where + '</span>' +
+      (i.sub ? '<span style="color:var(--fg2)">' + esc(i.sub) + '</span>' : '') + '</span>';
+  }).join("");
+  row.innerHTML = make() + make();   // doubled so the scroll wraps seamlessly
+  tickX = 0;
+}
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function advanceTicker(ts) {
+  const row = $("tickrow");
+  if (!row.firstChild) return;
+  const dt = lastFrame ? Math.min(64, ts - lastFrame) : 16;
+  lastFrame = ts;
+  tickX -= (dt / 1000) * 46;                 // px per second
+  const half = row.scrollWidth / 2;
+  if (half > 0 && -tickX >= half) tickX += half;
+  row.style.transform = "translateX(" + tickX.toFixed(1) + "px)";
+}
+
+/* ─────────── country internet drops (Georgia Tech IODA) ───────────
+   Cause unknown, always. Drawn in a pale dashed style shared with nothing else so
+   it cannot be read as an attack. A failed fetch keeps the last marks. */
+let OUTAGES = [];
+async function loadOutages() {
+  try {
+    const r = await fetch("/api/extras", { cache: "no-store" }); if (!r.ok) return;
+    const x = await r.json();
+    OUTAGES = x.switches?.outages ? (x.ioda?.rows || []) : [];
+    BOT = x.botnet?.byCountry?.length ? x.botnet.byCountry : null;
+    $("c2leg").textContent = BOT ? "BOTNET C2 SEEN, last 30 days \u2014 hosting country (DB-IP)" : "BOTNET C2, old Feodo data \u2014 hosting country";
+    $("outleg").style.display = OUTAGES.length ? "flex" : "none";
+  } catch { /* keep the last marks */ }
+}
+function drawOutages() {
+  const used = [];   // label boxes already drawn, so neighbours do not overprint
+  for (const o of OUTAGES) {
+    const c = centroid.get(o.cc), q = c && proj(c); if (!q) continue;
+    cx.save();
+    cx.strokeStyle = cx.fillStyle = "#eef3ff"; cx.lineWidth = 1.8; cx.setLineDash([4, 3]);
+    cx.beginPath(); cx.arc(q[0], q[1], 13, 0, Math.PI * 2); cx.stroke();
+    cx.font = "700 14px ui-monospace,Menlo,Consolas,monospace";
+    const right = q[0] > W - 220; cx.textAlign = right ? "right" : "left";
+    const x = q[0] + (right ? -18 : 18), text = o.name + ": internet drop";
+    let y = q[1] + 5;
+    const w = cx.measureText(text).width, x0 = right ? x - w : x;
+    while (used.some((u) => Math.abs(u.y - y) < 17 && x0 < u.x1 && x0 + w > u.x0)) y += 17;
+    used.push({ y, x0, x1: x0 + w });
+    cx.setLineDash([]); cx.lineWidth = 4; cx.strokeStyle = "#07040e"; cx.strokeText(text, x, y);
+    cx.fillText(text, x, y);
+    cx.restore();
+  }
+}
+loadOutages(); setInterval(loadOutages, 60000);
+
+/* ─────────── swept stamp ─────────── */
+fetch("/api/state").then((r) => r.json()).then((st) => {
+  const at = st.collectedAt || st.meta?.collectedAt;
+  if (at) $("cSwept").innerHTML = "SWEPT <b>" + new Date(at).toISOString().slice(11, 16) + "Z</b>";
+}).catch(() => {});
+
+boot();
+</script>
+</body>
+</html>

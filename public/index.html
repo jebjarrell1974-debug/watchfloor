@@ -1,0 +1,1239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>WATCHFLOOR</title>
+<style>
+/* Purple ground, green signal. The page loads nothing from other sites. If you have
+   JetBrains Mono and Chakra Petch installed, it uses them.
+   Layout: fixed viewport, zero page scroll. Panels scroll internally.
+   Zones follow ops-centre practice - one hero, supporting rails, ambient band. */
+:root{
+  --void:#07040e; --ground:#0d0718; --panel:#130b22; --panel2:#1a1030;
+  --line:#2a1a47; --line2:#3d2866; --glow:#7c3aed;
+  --pur:#a855f7; --pur-d:#6d28d9; --pur-l:#c9a2ff;
+  --grn:#2bff9e; --grn-d:#0f8f58; --grn-l:#9effd4;
+  --fg:#e9e2f7; --fg2:#b3a4cf; --dim:#8577a8;
+  --crit:#ff2d6f; --high:#ff8a3d; --med:#ffd93d; --low:#2bff9e; --info:#7cc4ff;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --disp:"Chakra Petch","JetBrains Mono",system-ui,sans-serif;
+  /* --h-tick doubles as the wire's line-height, so raising it keeps the text
+     vertically centred without touching anything else. */
+  --h-top:46px; --h-tick:56px;
+  /* --h-rain is divided by the UI scale so the rain band holds a CONSTANT real
+     height as the floor scales. Its text still enlarges with everything else,
+     it just shows fewer rows. Without this the band grew 208 -> 333 real px at
+     160% while the map shrank 545 -> 301, i.e. the decorative waterfall ended
+     up larger than the hero. Measured, not guessed. */
+  --h-rain:calc(208px / var(--ui-scale,1));
+  color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+/* ─── GLOBAL UI SCALE ───────────────────────────────────────────────────────
+   One knob for the whole floor instead of bumping individual
+   font sizes, which drifts the layout's proportions a little more each time.
+   `zoom` scales type AND the fixed band heights together, and because the grid
+   is viewport-relative the panes simply re-flow against the smaller effective
+   viewport — they all scroll internally, so nothing clips. 45 separate font
+   declarations stay untouched and keep their relationships to each other. */
+html{zoom:var(--ui-scale,1)}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--void);color:var(--fg);font:400 13px/1.45 var(--mono);
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+  overscroll-behavior:none;touch-action:manipulation}
+a{color:var(--grn);text-decoration:none}
+a:active{color:var(--grn-l)}
+:focus-visible{outline:1px solid var(--grn);outline-offset:2px}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+
+/* ambient field behind everything */
+#field{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.5}
+
+#shell{position:relative;z-index:1;height:100%;display:grid;
+  grid-template-rows:var(--h-top) var(--h-tick) auto minmax(0,1fr) var(--h-rain)}
+</style>
+</head>
+<body>
+<canvas id="field"></canvas>
+<div id="shell">
+<style>
+/* ─── top bar ─── */
+#top{display:flex;align-items:center;gap:18px;padding:0 14px;background:linear-gradient(90deg,#160c28,#0d0718 60%);
+  border-bottom:1px solid var(--line2);position:relative}
+#top::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;
+  background:linear-gradient(90deg,var(--pur),var(--grn),transparent)}
+.brand{font:700 17px/1 var(--disp);letter-spacing:.16em;white-space:nowrap}
+.brand .k{color:var(--pur-l)}
+.brand .c{color:var(--grn)}
+.brand .w{color:var(--fg);opacity:.5;font-weight:500;margin-left:8px;font-size:13px;letter-spacing:.22em}
+.clock{font:500 15px/1 var(--mono);letter-spacing:.06em;color:var(--fg)}
+.clock .z{color:var(--dim);font-size:12px}
+.spacer{flex:1}
+.lab{font:500 10px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+.feeds{display:flex;gap:4px;align-items:center}
+.fd{width:9px;height:9px;border-radius:50%;background:var(--line2);position:relative}
+.fd.ok{background:var(--grn);box-shadow:0 0 7px var(--grn-d)}
+.fd.stale{background:var(--med);box-shadow:0 0 7px #8a6a00}
+.fd.bad{background:var(--crit);box-shadow:0 0 7px #8a0033}
+.fd.ok::after{content:"";position:absolute;inset:-3px;border-radius:50%;
+  border:1px solid var(--grn);opacity:0;animation:ping 4s ease-out infinite}
+@keyframes ping{0%{opacity:.7;transform:scale(.6)}70%{opacity:0;transform:scale(1.9)}100%{opacity:0}}
+.btn{font:600 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--grn);
+  background:#0f1a16;border:1px solid var(--grn-d);padding:9px 13px;cursor:pointer;min-height:38px}
+.btn:active{background:var(--grn-d);color:var(--void)}
+.btn.on{background:var(--grn);color:var(--void);border-color:var(--grn)}
+
+/* ─── ticker: big enough to read across a room ─── */
+#tick{display:flex;align-items:center;background:#0a0613;border-bottom:1px solid var(--line);overflow:hidden}
+#tick .tag{flex:0 0 auto;align-self:stretch;display:flex;align-items:center;padding:0 14px;
+  background:var(--pur-d);color:#fff;font:700 15px/1 var(--disp);letter-spacing:.2em}
+.tickview{flex:1;overflow:hidden;position:relative;height:100%}
+#tickt{position:absolute;white-space:nowrap;font:500 23px/var(--h-tick) var(--mono);
+  /* It travels half its own width, so longer or larger text needs a longer duration. */
+  color:var(--fg2);animation:slide 385s linear infinite;will-change:transform}
+#tickt b{color:var(--grn);font-weight:700;margin:0 7px}
+#tickt i{color:var(--pur-l);font-style:normal;font-size:17px;letter-spacing:.1em;margin-right:7px}
+@keyframes slide{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){#tickt{animation-duration:900s}}
+</style>
+<header id="top">
+  <div class="brand"><span class="k">WATCH</span><span class="c">FLOOR</span><span class="w" id="demo"></span></div>
+  <div class="clock"><span id="utc">--:--:--</span><span class="z">Z</span></div>
+  <span class="lab">feeds</span><div class="feeds" id="feeds"></div><button class="sw" id="oldb"></button>
+  <span class="lab" id="swept">—</span>
+  <div class="spacer"></div>
+  <button class="btn" id="uiscale" title="Text and UI size for this screen. Cycles 100 / 115 / 130 / 145 / 160%. Remembered on this device.">A 100%</button>
+  <button class="btn" id="drill" title="Run the crisis path with a clearly-marked fake hit">drill</button>
+  <button class="btn" id="refresh">sweep</button>
+</header>
+
+<div id="tick">
+  <div class="tag">WIRE</div>
+  <div class="tickview"><div id="tickt"></div></div>
+</div>
+<style>
+/* ─── ops bar: hits on the left, the three off switches on the right ─── */
+#ops{display:flex;align-items:center;gap:10px;padding:5px 12px;background:#0c0716;border-bottom:1px solid var(--line2);min-width:0}
+#hitbtn{flex:1;min-width:0;text-align:left;font:600 16px/1.25 var(--mono);color:var(--fg);background:#1b1330;
+  border:1px solid var(--line2);padding:8px 12px;min-height:38px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hitbtn b{color:var(--med);font-weight:800}
+#hitbtn .q{font-family:var(--disp);font-weight:700;letter-spacing:.08em;color:var(--pur-l);margin-right:10px}
+.sw{flex:0 0 auto;font:700 14px/1 var(--mono);letter-spacing:.05em;padding:0 11px;min-height:38px;cursor:pointer;
+  background:transparent;border:1px solid var(--line2);color:var(--dim)}
+.sw.on{color:var(--grn);border-color:var(--grn-d);background:#0f1a16}
+/* proof labels */
+.pf{display:inline-block;font:700 12.5px/1 var(--mono);letter-spacing:.04em;padding:2px 5px;border:1px solid currentColor;white-space:nowrap}
+.pf-c{color:var(--high)}.pf-r{color:var(--info)}.pf-y{color:var(--void);background:var(--grn);border-color:var(--grn)}
+#tickt .pf{font-size:17px;vertical-align:3px;margin-right:9px}
+.e-ran .row .meta.big{font-size:13px;line-height:1.45}
+.cfm{padding:7px 10px;border-bottom:1px solid var(--grn-d);background:#0b1a16;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.cfm a{color:#fff;font-weight:600}
+.cfm.note{color:var(--fg2)}
+/* outages line under the map */
+#outs{flex:0 0 auto;display:none;padding:6px 12px;font-size:14px;line-height:1.4;color:var(--fg2);border-top:1px solid var(--line);
+  background:#0b0617;max-height:5.2em;overflow-y:auto}
+#outs b{color:#eef3ff}
+/* hits drawer: larger type than the other drawers on purpose */
+.hx{padding:13px 18px;border-bottom:1px solid #1c1230;font-size:15px;line-height:1.5}
+.hx .l1{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:17px;font-weight:700}
+.hx .l1 a{color:var(--grn)}
+.hx .go{color:var(--void);background:var(--med);font:800 14px/1 var(--mono);padding:5px 7px}
+.hx .ok{color:var(--grn);border:1px solid var(--grn);font:800 14px/1 var(--mono);padding:5px 7px}
+.hx .r{color:var(--fg2)}
+.hsec{padding:18px 18px 6px;font:700 17px/1.3 var(--disp);letter-spacing:.06em;color:var(--pur-l)}
+.hnote{padding:10px 18px;font-size:15px;line-height:1.5;color:var(--fg2)}
+/* second bar */
+#opswrap{min-width:0}
+#ops2{display:flex;align-items:center;gap:8px;padding:0 12px 5px;background:#0c0716;border-bottom:1px solid var(--line2);min-width:0}
+#ops{border-bottom:0}
+#ops2 .gap{flex:0 1 0;margin-left:auto}
+#ops2 .sw{padding:0 9px}
+.tile{flex:0 1 auto;min-width:0;text-align:left;font:600 14.5px/1.2 var(--mono);color:var(--fg2);background:#1b1330;border:1px solid var(--line2);
+  padding:6px 10px;min-height:38px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile:empty{display:none}
+.tile b{color:#fff}.tile em{font-style:normal;font-family:var(--disp);font-weight:700;letter-spacing:.06em;color:var(--pur-l);margin-right:6px}
+#oldb{color:var(--med);border-color:var(--med);display:none}
+.mk{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.mk .pf{white-space:normal}
+.pf-a{color:#fff;background:#b3123f;border-color:#ff2d6f}
+.pf-x{color:var(--med)}.pf-s{color:var(--fg2)}
+.hx details summary{cursor:pointer;color:var(--grn)}
+@media(max-width:800px){#ops2{flex-wrap:wrap}#ops{flex-wrap:wrap}#hitbtn{flex:1 1 100%}}
+</style>
+<div id="opswrap"><div id="ops">
+  <button id="hitbtn"><span class="q">DOES THIS HIT ME?</span><span id="hitt">loading</span></button>
+  <button class="sw" data-sw="hits" title="Match the gear list by name against known flaws">HITS</button>
+  <button class="sw" data-sw="proof" title="Claimed, reported and confirmed labels, plus SEC filings">PROOF</button>
+  <button class="sw" data-sw="outages" title="Country internet drops from Georgia Tech IODA. Cause unknown.">OUTAGES</button>
+</div>
+<div id="ops2">
+  <button class="tile" id="bottile"></button>
+  <button class="tile" id="pkgtile"></button>
+  <span class="gap"></span>
+  <button class="sw" data-sw="botnet" title="Botnet server IPs from C2IntelFeeds, placed by DB-IP">BOTNET</button>
+  <button class="sw" data-sw="attacked" title="CVEs hit in the last 7 days on OffSeq Mirage's five decoy sensors. No mark never means safe.">ATTACKED</button>
+  <button class="sw" data-sw="exploits" title="Which exploit indexes list a CVE">EXPLOITS</button>
+  <button class="sw" data-sw="packages" title="Malicious packages listed by GitHub">PACKAGES</button>
+</div></div>
+<style>
+/* ─── main: one hero, two rails. No page scroll; panels scroll inside. ─── */
+#main{display:grid;gap:1px;background:var(--line);min-height:0;
+  grid-template-columns:minmax(0,300px) minmax(0,1fr) minmax(0,330px);
+  grid-template-rows:minmax(0,1.5fr) minmax(0,1fr);
+  grid-template-areas:"exp map adv" "conv map ran"}
+@media(max-width:1100px){#main{grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  grid-template-rows:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);
+  grid-template-areas:"map map" "exp adv" "conv ran"}}
+.pane{background:var(--panel);display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;overflow:hidden}
+.pane>h2{margin:0;flex:0 0 auto;display:flex;align-items:center;gap:9px;padding:8px 12px;
+  font:600 11px/1 var(--disp);letter-spacing:.17em;text-transform:uppercase;color:var(--pur-l);
+  background:linear-gradient(90deg,var(--panel2),transparent);border-bottom:1px solid var(--line)}
+.pane>h2 .n{margin-left:auto;color:var(--dim);font-weight:500;letter-spacing:.08em;font-size:10.5px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:62%}
+.pane>h2 .k{color:var(--grn);font-weight:700}
+.scroll{overflow-y:auto;overflow-x:hidden;flex:1;min-height:0;-webkit-overflow-scrolling:touch}
+.e-exp{grid-area:exp}.e-map{grid-area:map}.e-ran{grid-area:ran}.e-adv{grid-area:adv}
+
+/* rows */
+.row{padding:8px 12px;border-bottom:1px solid #1c1230;position:relative}
+.row.fresh{animation:wipe .9s ease-out 1}
+@keyframes wipe{0%{background:rgba(43,255,158,.16)}100%{background:transparent}}
+.row .top{display:flex;align-items:baseline;gap:8px}
+.row .id{color:var(--grn);font-weight:500;white-space:nowrap}
+.row .pct{margin-left:auto;font-weight:700;white-space:nowrap}
+.row .sub{color:var(--fg2);margin-top:2px;overflow-wrap:break-word}
+.row .meta{color:var(--dim);font-size:11px;margin-top:2px;overflow-wrap:break-word}
+
+/* Ransomware sits in a 330px box. At the stock .row spacing only three claims out of a hundred
+   were visible, so the rows are tightened HERE AND ONLY HERE — .row is shared
+   with Exploitation, whose CVE cards need their breathing room. */
+.e-ran .row{padding:5px 10px}
+.e-ran .row .top{gap:6px}
+.e-ran .row .id{font-size:11px;letter-spacing:.04em}
+.e-ran .row .sub{margin-top:0;font-size:12px;line-height:1.3}
+.e-ran .row .meta{margin-top:0;font-size:10px;line-height:1.35}
+/* victim now leads the row, so it must be allowed to ellipsis rather than
+   overflow the 330px box — .row .id is nowrap for the other panes. */
+.e-ran .row .id{color:var(--fg);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.e-ran .row .id a{color:inherit}
+.e-ran .row .top{align-items:center}
+.e-ran .tagx{padding:1px 4px;font-size:8.5px;vertical-align:0}
+.e-ran .ract{color:var(--pur-l);font-weight:600}
+.tagx{display:inline-block;font:600 9.5px/1 var(--mono);letter-spacing:.09em;padding:3px 5px;
+  border:1px solid currentColor;white-space:nowrap;vertical-align:1px}
+.t-ran{color:var(--crit)}.t-due{color:var(--high)}.t-new{color:var(--void);background:var(--grn);border-color:var(--grn)}
+.cc{color:var(--pur-l);font-weight:600;letter-spacing:.07em}
+.bar{height:3px;background:#1c1230;margin-top:5px}
+.bar i{display:block;height:3px;background:linear-gradient(90deg,var(--pur-d),var(--grn))}
+.src{flex:0 0 auto;padding:4px 10px;font-size:10px;color:var(--dim);border-bottom:1px solid var(--line)}
+.empty{padding:18px 12px;color:var(--dim);line-height:1.6}
+.chips{display:flex;gap:4px;padding:7px 10px;flex-wrap:wrap;flex:0 0 auto;
+  background:#0c0716;border-bottom:1px solid var(--line)}
+.chip{font:600 10px/1 var(--mono);letter-spacing:.08em;color:var(--fg2);background:transparent;
+  border:1px solid var(--line2);padding:7px 8px;cursor:pointer;min-height:30px;white-space:nowrap}
+.chip.on{background:var(--pur);color:#fff;border-color:var(--pur)}
+.chip b{opacity:.6;font-weight:600;margin-left:4px}
+</style>
+<main id="main">
+  <section class="pane e-exp"><h2><span class="k">01</span> Exploitation <span class="n" id="expn"></span></h2>
+    <div class="scroll" id="exp"></div></section>
+  <section class="pane e-map"><h2><span class="k">02</span> Global exposure
+      <button class="chip on" id="mv" style="margin-left:10px">victims</button>
+      <button class="chip" id="mc">c2</button><span class="n" id="mapn"></span></h2>
+    <div id="map" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div id="mapbox"><iframe id="mapframe" src="/attackmap.html?embed=1"
+           title="World attack map" loading="eager"></iframe></div>
+      <div id="outs"></div>
+      <div class="cstrip" id="ctable"></div>
+    </div></section>
+  <section class="pane e-conv"><h2><span class="k">05</span> Converging
+      <span class="n">independent sources on the same thing</span></h2>
+    <div class="scroll" id="conv"></div></section>
+  <section class="pane e-ran"><h2><span class="k">03</span> Ransomware <span class="n" id="rann"></span></h2>
+    <div class="src">Source: <a href="https://www.ransomware.live" target="_blank" rel="noopener">Ransomware.live</a></div>
+    <div class="scroll" id="ran"></div></section>
+  <section class="pane e-adv"><h2><span class="k">04</span> Advisories <span class="n" id="advn"></span></h2>
+    <div class="chips" id="advchips"></div><div class="scroll" id="adv"></div></section>
+</main>
+<style>
+/* ─── rain: the hero band. Real certificates, readable, matches crystallise. ─── */
+#rain{position:relative;background:#06040c;border-top:1px solid var(--line2);overflow:hidden;min-height:0}
+#rain::before{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;
+  background:linear-gradient(90deg,#06040c 0%,transparent 7%,transparent 93%,#06040c 100%)}
+#rainc{position:absolute;inset:0;width:100%;height:100%}
+.rbar{position:absolute;top:0;left:0;right:0;z-index:3;display:flex;align-items:center;gap:16px;
+  padding:7px 14px;background:linear-gradient(180deg,#06040cf0,#06040c00);pointer-events:none;flex-wrap:wrap}
+.rbar .t{font:700 11px/1 var(--disp);letter-spacing:.2em;color:var(--grn)}
+.stat{display:flex;align-items:baseline;gap:5px}
+.stat b{font:700 19px/1 var(--mono);color:var(--fg)}
+.stat b.g{color:var(--grn)}
+.stat b.p{color:var(--pur-l)}
+.stat span{font:500 9.5px/1 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--dim)}
+.rhits{position:absolute;right:0;top:0;bottom:0;width:360px;z-index:3;overflow:hidden;
+  background:linear-gradient(90deg,transparent,#06040cdd 22%);padding:34px 14px 8px;pointer-events:none}
+.rhit{display:flex;align-items:baseline;gap:8px;padding:3px 0;font-size:12.5px;
+  animation:crystal .7s cubic-bezier(.2,.9,.3,1) 1}
+@keyframes crystal{0%{opacity:0;transform:translateX(26px) scale(.9);filter:blur(4px)}
+  100%{opacity:1;transform:none;filter:none}}
+.rhit .d{color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rhit .tr{font:600 9px/1 var(--mono);padding:2px 4px;border:1px solid currentColor;flex:0 0 auto}
+.rhit.t1 .d{color:var(--crit);font-weight:700}.rhit.t1 .tr{color:var(--crit)}
+.rhit.t2 .d{color:var(--med)}.rhit.t2 .tr{color:var(--med)}
+.rhit.t3 .tr{color:var(--dim)}
+@media (prefers-reduced-motion:reduce){.rhit{animation:none}}
+</style>
+<section id="rain">
+  <canvas id="rainc"></canvas>
+  <div class="rbar">
+    <span class="t">CERTIFICATE TRANSPARENCY</span>
+    <span class="stat"><b class="g" id="rrate">0</b><span>dom/sec</span></span>
+    <span class="stat"><b id="rtot">0</b><span>observed</span></span>
+    <span class="stat"><b class="p" id="rhit">0</b><span>watch hits</span></span>
+    <span class="stat"><b id="rt1" style="color:var(--crit)">0</b><span>tier 1</span></span>
+    <span class="lab" id="rstat">offline</span>
+    <button class="lab" id="snd" style="cursor:pointer;background:none;border:1px solid var(--line2);
+      border-radius:3px;padding:1px 8px;font:inherit;color:var(--dim)"
+      title="Alert tone on tier-1 and tier-2 matches. Tier 3 is always silent. Browsers block audio until you click once.">SOUND OFF</button>
+  </div>
+  <div class="rhits" id="rhits"></div>
+</section>
+</div>
+<style>
+/* ─── crisis: full takeover. Fires on a tier-1 certificate. ─── */
+#crisis{position:fixed;inset:0;z-index:999;display:none;background:#12000a;
+  flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:40px;text-align:center}
+#crisis.on{display:flex;animation:crisisIn .5s ease-out 1}
+@keyframes crisisIn{0%{opacity:0;transform:scale(1.04)}100%{opacity:1;transform:none}}
+#crisis::before{content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(255,45,111,.1) 0 2px,transparent 2px 4px)}
+#crisis::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse at center,transparent 35%,rgba(255,45,111,.3) 100%);
+  animation:breathe 1.5s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:.55}50%{opacity:1}}
+#crisis .hdr{font:800 clamp(28px,6vw,72px)/1 var(--disp);letter-spacing:.14em;color:var(--crit);
+  text-shadow:0 0 28px rgba(255,45,111,.75);position:relative;z-index:1}
+#crisis .dom{font:700 clamp(18px,3.6vw,40px)/1.3 var(--mono);color:#fff;position:relative;z-index:1;
+  overflow-wrap:anywhere;max-width:92%}
+#crisis .why{font:500 clamp(12px,1.6vw,17px)/1.6 var(--mono);color:#ffb3c9;position:relative;z-index:1;max-width:620px}
+#crisis .why b{color:var(--crit)}
+#crisis .acts{display:flex;gap:12px;position:relative;z-index:1;flex-wrap:wrap;justify-content:center}
+#crisis .b{font:700 13px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:15px 24px;
+  min-height:48px;cursor:pointer;border:1px solid var(--crit);background:transparent;color:var(--crit)}
+#crisis .b.p{background:var(--crit);color:#fff}
+@media (prefers-reduced-motion:reduce){#crisis::after{animation:none}#crisis.on{animation:none}}
+body.alarm #shell{animation:shake .5s ease-out 1}
+@keyframes shake{0%,100%{transform:none}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+</style>
+<div id="crisis" role="alertdialog" aria-live="assertive">
+  <div class="hdr" id="cHdr">TIER 1 MATCH</div>
+  <div class="dom" id="cDom"></div>
+  <div class="why">A TLS certificate was just issued for a domain matching <b id="cTerm"></b> —
+    one of your own properties. Issued <b id="cAgo"></b>. This is a lead, not proof: verify before acting.</div>
+  <div class="acts">
+    <button class="b p" id="cAck">Acknowledge</button>
+    <button class="b" id="cOpen">Open in crt.sh</button>
+  </div>
+</div>
+<script src="/vendor/d3.min.js"></script>
+<script src="/vendor/topojson-client.min.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Links from feeds may only be ordinary web addresses.
+const web = (u) => (/^https?:\/\//i.test(u || "") ? esc(u) : "#");
+const n0 = (v) => (v == null ? "--" : Number(v).toLocaleString("en-US"));
+let S = null, GEO = null, layer = "victims", agFilter = null, ackd = null;
+
+function rel(iso) {
+  const ms = Date.now() - Date.parse(iso);
+  if (!isFinite(ms)) return "--";
+  const m = Math.round(ms / 60000);
+  if (m < 1) return "now"; if (m < 60) return m + "m";
+  const h = Math.round(m / 60); return h < 48 ? h + "h" : Math.round(h / 24) + "d";
+}
+const daysTo = (d) => Math.round((Date.parse(d) - Date.now()) / 86400000);
+
+/* ── the signature move: text resolves out of scrambled characters.
+      Change decodes rather than swapping. ── */
+const GLYPH = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&@$?!/\\<>*";
+const decoding = new WeakMap();
+function decode(el, text, ms = 520) {
+  const prev = decoding.get(el);
+  if (prev) cancelAnimationFrame(prev);
+  if (el.textContent === text) return;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { el.textContent = text; return; }
+  const t0 = performance.now(), chars = [...text];
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / ms);
+    const lock = Math.floor(p * chars.length);
+    el.textContent = chars.map((c, i) =>
+      i < lock || c === " " ? c : GLYPH[(Math.random() * GLYPH.length) | 0]).join("");
+    if (p < 1) decoding.set(el, requestAnimationFrame(step));
+    else { el.textContent = text; decoding.delete(el); }
+  };
+  decoding.set(el, requestAnimationFrame(step));
+}
+function setNum(el, v) { decode(el, String(v), 420); }
+</script>
+<script>
+/* ── RAIN: real certificate domains, readable, drifting right to left.
+      Canvas, one rAF loop, independent of the DOM so 2k/sec cannot stall it. ── */
+const rainc = $("rainc"), rx = rainc.getContext("2d", { alpha: false });
+let lanes = [], feedBuf = [], dpr = 1, rw = 0, rh = 0;
+
+function sizeRain() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = rainc.getBoundingClientRect();
+  rw = r.width; rh = r.height;
+  rainc.width = Math.floor(rw * dpr); rainc.height = Math.floor(rh * dpr);
+  rx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const LANE = 19, top = 34;
+  const n = Math.max(3, Math.floor((rh - top - 8) / LANE));
+  // ~8-16s to cross the band: fast enough to read as motion, slow enough to read.
+  lanes = Array.from({ length: n }, (_, i) => ({
+    y: top + i * LANE + 13,
+    speed: 86 + (i % 5) * 16 + Math.random() * 26,
+    items: [],
+  }));
+  prefill();
+}
+
+// Start full rather than filling in over 20 seconds from the right edge.
+function prefill() {
+  rx.font = "400 12.5px JetBrains Mono, monospace";
+  for (const lane of lanes) {
+    let x = -Math.random() * 160;
+    while (x < rw && feedBuf.length) {
+      const text = feedBuf.shift();
+      const w = rx.measureText(text).width;
+      lane.items.push({ text, x, w, hit: 0 });
+      x += w + 36 + Math.random() * 90;
+    }
+  }
+}
+// Size against the real laid-out box, not whatever it was at script time.
+addEventListener("resize", sizeRain);
+if (window.ResizeObserver) new ResizeObserver(sizeRain).observe($("rain"));
+
+function pushDomains(list) {
+  for (const d of list) if (feedBuf.length < 900) feedBuf.push(d);
+}
+
+let lastT = performance.now();
+function drawRain(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  rx.fillStyle = "#06040c"; rx.fillRect(0, 0, rw, rh);
+  rx.font = "400 12.5px JetBrains Mono, monospace";
+  rx.textBaseline = "middle";
+
+  for (const lane of lanes) {
+    const last = lane.items[lane.items.length - 1];
+    if ((!last || last.x + last.w < rw - 30 - Math.random() * 90) && feedBuf.length) {
+      const text = feedBuf.shift();
+      lane.items.push({ text, x: rw + 10, w: rx.measureText(text).width, hit: 0 });
+    }
+    for (let i = lane.items.length - 1; i >= 0; i--) {
+      const it = lane.items[i];
+      it.x -= lane.speed * dt;
+      if (it.x + it.w < -20) { lane.items.splice(i, 1); continue; }
+      const fade = Math.min(1, Math.max(0, (it.x + it.w) / 90)) * Math.min(1, (rw - it.x) / 90);
+      if (it.hit) {
+        rx.fillStyle = it.hit === 1 ? "#ff2d6f" : it.hit === 2 ? "#ffd93d" : "#2bff9e";
+        rx.shadowColor = rx.fillStyle; rx.shadowBlur = 9;
+      } else {
+        rx.fillStyle = `rgba(150,124,200,${(0.30 + 0.22 * Math.random()) * fade})`;
+        rx.shadowBlur = 0;
+      }
+      rx.fillText(it.text, it.x, lane.y);
+      rx.shadowBlur = 0;
+    }
+  }
+  requestAnimationFrame(drawRain);
+}
+</script>
+<script>
+/* ── panels ── */
+function expPanel() {
+  const k = S.kev; if (!k) return;
+  const rows = k.recent.slice().sort((a, b) => (b.epss ?? -1) - (a.epss ?? -1));
+  $("expn").textContent = `${k.added7} new in 7d · ${k.total} catalog`;
+  $("exp").innerHTML = attackedNote() + rows.map((r) => {
+    const d = r.due ? daysTo(r.due) : null, over = d != null && d < 0;
+    const p = r.epss == null ? null : r.epss * 100;
+    return `<div class="row${r.isNew ? " fresh" : ""}">
+      <div class="top"><span class="id">${esc(r.cve)}</span>
+        ${r.ransomware ? '<span class="tagx t-ran">RANSOM</span>' : ""}
+        ${r.isNew ? '<span class="tagx t-new">NEW</span>' : ""}
+        <span class="pct" style="color:${p >= 50 ? "var(--crit)" : p >= 10 ? "var(--high)" : "var(--fg2)"}">${p == null ? "--" : p.toFixed(1) + "%"}</span></div>
+      <div class="sub">${esc(r.vendor)} <span style="color:var(--dim)">/</span> ${esc(r.product)}</div>
+      <div class="meta">${esc(r.name).slice(0, 86)}</div>
+      ${p != null ? `<div class="bar"><i style="width:${Math.max(2, p).toFixed(1)}%"></i></div>` : ""}
+      ${over ? `<div class="meta"><span class="tagx t-due">OVERDUE ${Math.abs(d)}d</span></div>`
+        : d != null && d <= 21 ? `<div class="meta">due ${esc(r.due)} · ${d}d</div>` : ""}
+      ${marks(r.cve)}
+    </div>`;
+  }).join("");
+}
+
+function ranPanel() {
+  const r = S.ransom; if (!r) { $("ran").innerHTML = cfmRows() + '<div class="empty">feed unavailable</div>'; return; }
+  const unk = r.rows.filter((v) => v.country === "??").length;
+  $("rann").textContent = `${r.rows.length} claims · ${r.byGroup.length} actors · ${unk} no country`;
+  // Two lines, not three, so more claims fit. Victim leads (it is the thing you
+  // actually scan for), country right-aligned; actor, sector and age share line 2.
+  $("ran").innerHTML = cfmRows() + r.rows.map((v) => `<div class="row${v.isNew ? " fresh" : ""}">
+      <div class="top"><span class="id">${esc(v.victim)}</span>
+        ${v.isNew ? '<span class="tagx t-new">NEW</span>' : ""}
+        <span class="pct cc">${v.country === "??" ? "—" : esc(v.country)}</span></div>
+      <div class="meta${proofOn() ? " big" : ""}">${proofOn() ? '<span class="pf pf-c">CLAIMED</span> by ' : ""}<span class="ract">${esc(v.group)}</span> · ${v.sector && v.sector !== "Not Found" ? esc(v.sector) : "sector unclassified"} · ${v.discovered ? rel(v.discovered) : "--"}</div>
+    </div>`).join("");
+}
+
+function advPanel() {
+  const a = S.advisories; if (!a) return;
+  $("advn").textContent = `${a.agenciesOk}/${a.agenciesTotal} agencies`;
+  $("advchips").innerHTML = `<button class="chip${agFilter ? "" : " on"}" data-a="">ALL<b>${a.rows.length}</b></button>` +
+    a.byAgency.map((g) => {
+      const cc = a.rows.find((r) => r.agency === g.k)?.cc || "";
+      return `<button class="chip${agFilter === g.k ? " on" : ""}" data-a="${esc(g.k)}">${esc(cc)}<b>${g.n}</b></button>`;
+    }).join("");
+  $("advchips").querySelectorAll(".chip").forEach((b) =>
+    b.addEventListener("click", () => { agFilter = b.dataset.a || null; advPanel(); }));
+  const rows = a.rows.filter((r) => !agFilter || r.agency === agFilter);
+  $("adv").innerHTML = rows.map((r) => `<div class="row${r.isNew ? " fresh" : ""}">
+      <div class="top"><span class="cc">${esc(r.cc)}</span>
+        <span class="meta" style="margin:0">${esc(r.agency)}</span>
+        ${r.isNew ? '<span class="tagx t-new">NEW</span>' : ""}
+        <span class="pct" style="color:var(--dim);font-weight:400">${rel(r.publishedAt)}</span></div>
+      <div class="sub"><a href="${web(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></div>
+      ${r.cves.length ? `<div class="meta" style="color:var(--grn)">${r.cves.map(esc).join(" ")}</div>${r.cves.map((c) => marks(c, null, r.cves.length > 1)).join("")}` : ""}
+    </div>`).join("");
+}
+</script>
+<style>
+.grat{fill:none;stroke:#140c24;stroke-width:.4}
+.sph{fill:none;stroke:#1f1338;stroke-width:.7}
+.pulse{fill:none;stroke:var(--grn);stroke-width:1.4}
+.ctable{flex:1;min-height:0;overflow:auto}
+.crow{display:grid;grid-template-columns:34px minmax(0,1fr) 48px;gap:9px;align-items:center;
+  padding:5px 12px;border-bottom:1px solid #1c1230}
+.crow .n{text-align:right;color:var(--fg);font-weight:500}
+.crow .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg2)}
+.crow .g{height:4px;background:#1c1230;grid-column:1/-1;margin-top:-3px}
+.crow .g i{display:block;height:4px;background:linear-gradient(90deg,var(--pur-d),var(--grn))}
+</style>
+<script>
+function mapData() {
+  const b = X?.botnet;
+  if (layer !== "victims" && b?.byCountry?.length) return { rows: b.byCountry, unattr: b.unplaced || 0, label: "c2", total: b.uniqueIps, what: "IPs, 30 days" };
+  const src = layer === "victims" ? S.ransom : S.feodo;
+  const old = layer !== "victims" && S.sources.find((s) => s.id === "feodo" && s.dataStale);
+  if (!src) return { rows: [], unattr: 0, label: "", total: 0 };
+  return { rows: src.byCountry.filter((c) => c.k !== "??"),
+    unattr: (src.byCountry.find((c) => c.k === "??") || { n: 0 }).n,
+    label: layer === "victims" ? "claims" : "c2", total: src.rows.length, what: old ? "old Feodo records, newest " + old.newest.slice(0, 10) : "records" };
+}
+function drawMap() {
+  if (!GEO || !S) return;
+  const { rows, unattr, label, total, what } = mapData();
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  drawStrip(rows, max);
+  $("mapn").textContent = `${total} ${what || "records"} · ${rows.length} countries · ${unattr} unattributed`;
+}
+$("mv").addEventListener("click", () => { layer = "victims"; $("mv").classList.add("on"); $("mc").classList.remove("on"); drawMap(); });
+$("mc").addEventListener("click", () => { layer = "c2"; $("mc").classList.add("on"); $("mv").classList.remove("on"); drawMap(); });
+</script>
+<script>
+/* ── header, crisis, live wiring ── */
+function header() {
+  const all = [...S.sources, ...(X?.moreSources || [])], old = all.filter((s) => s.dataStale);
+  $("oldb").style.display = old.length ? "block" : "none";
+  $("oldb").textContent = old.length + " OLD";
+  $("feeds").innerHTML = all.map((s) =>
+    `<i class="fd ${s.ok ? (s.dataStale ? "stale" : "ok") : s.stale || s.asOf ? "stale" : "bad"}" title="${esc(s.id)}: ${
+      s.ok ? (s.dataStale ? "newest data is from " + esc(s.newest.slice(0, 10)) : s.count ?? "ok") : s.stale ? "stale since " + esc(s.asOf) : esc(s.error || "down")}"></i>`).join("");
+  if (S.demo) $("demo").textContent = "DEMO, ALL MADE UP";
+  const n = S.newThisSweep;
+  $("swept").textContent = `swept ${rel(S.collectedAt)}` + (!S.firstEverSweep && n > 0 ? ` · ${n} new` : "");
+  const t = (S.wire?.rows || []).slice(0, 30)
+    .map((r) => `${proofOn() ? '<span class="pf pf-r">REPORTED</span>' : ""}<i>${esc(r.source)}</i>${esc(r.title)}<b>//</b>`).join(" ");
+  $("tickt").innerHTML = t + " " + t;
+}
+
+function showCrisis(hit) {
+  if (!hit || ackd === hit.domain + hit.at) return;
+  $("cDom").textContent = hit.domain;
+  $("cTerm").textContent = hit.term;
+  $("cAgo").textContent = rel(hit.at);
+  // A drill must never be mistakable for the real thing, in either direction.
+  $("crisis").classList.toggle("drill", !!hit.drill);
+  $("cHdr").textContent = hit.drill ? "DRILL — NOT REAL" : "TIER 1 MATCH";
+  $("crisis").classList.add("on");
+  document.body.classList.add("alarm");
+  setTimeout(() => document.body.classList.remove("alarm"), 600);
+  $("cOpen").onclick = () => window.open("https://crt.sh/?q=" + encodeURIComponent(hit.domain), "_blank", "noopener");
+  $("cAck").onclick = () => { ackd = hit.domain + hit.at; $("crisis").classList.remove("on"); };
+}
+
+/* ─── UI SCALE ──────────────────────────────────────────────────────────────
+   One control for the whole floor. Cycles on click, remembered per device.
+   Deliberately NOT a slider: this gets tapped on a wall screen, and five known
+   stops that are each verified to fit beat an infinite range that can land
+   somewhere broken. */
+const SCALES = [1, 1.15, 1.3, 1.45, 1.6];
+let scaleIdx = 0;
+
+function uiScaleApply(i) {
+  scaleIdx = ((i % SCALES.length) + SCALES.length) % SCALES.length;
+  const v = SCALES[scaleIdx];
+  document.documentElement.style.setProperty("--ui-scale", String(v));
+  const b = $("uiscale");
+  if (b) { b.textContent = "A " + Math.round(v * 100) + "%"; b.classList.toggle("on", v !== 1); }
+  try { localStorage.setItem("wf_uiscale", String(scaleIdx)); } catch {}
+}
+
+function uiScaleWire() {
+  // Starts at 100%. A stored choice always wins.
+  let i = 0;
+  try { const s = parseInt(localStorage.getItem("wf_uiscale"), 10); if (s >= 0 && s < SCALES.length) i = s; } catch {}
+  uiScaleApply(i);
+  const b = $("uiscale"); if (!b) return;
+  b.onclick = () => uiScaleApply(scaleIdx + 1);
+}
+
+/* ─── ALERT AUDIO ───────────────────────────────────────────────────────────
+   Three rules it must not break:
+
+   1. ONLY LIVE SSE HITS MAKE NOISE. pollLive() re-calls showCrisis() from polled
+      state every cycle, and the attack map is a 7-day REPLAY on a 90s loop.
+      Sounding either would alarm you over something from last Tuesday, repeatedly.
+      So the hook is addHit(), which fires once per genuinely new hit.
+   2. TIER 3 IS SILENT, always. It can fire thousands of times a day.
+      A tone per tier-3 hit is not an alert, it is a dial tone.
+   3. OFF until clicked. Browsers refuse audio before a user gesture, so an
+      auto-enabled toggle would lie about being on. One click arms it.
+
+   Tones are synthesised, so there are no asset files to serve or lose. */
+const SND = { on: false, ctx: null, last: 0 };
+
+function sndInit() {
+  if (SND.ctx) return SND.ctx;
+  try { SND.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { SND.ctx = null; }
+  return SND.ctx;
+}
+
+function beep(freq, when, dur, vol) {
+  const ctx = SND.ctx; if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = "triangle";
+  o.frequency.setValueAtTime(freq, ctx.currentTime + when);
+  // Short attack/decay envelope — a raw gate click is harsher than the tone.
+  g.gain.setValueAtTime(0.0001, ctx.currentTime + when);
+  g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + when + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + when + dur);
+  o.connect(g); g.connect(ctx.destination);
+  o.start(ctx.currentTime + when); o.stop(ctx.currentTime + when + dur + 0.02);
+}
+
+function alertSound(tier) {
+  if (!SND.on || !SND.ctx) return;
+  if (tier !== 1 && tier !== 2) return;              // rule 2
+  const now = Date.now();
+  const gap = tier === 1 ? 1500 : 4000;              // tier 2 runs ~5/min; throttle it
+  if (now - SND.last < gap) return;
+  SND.last = now;
+  if (SND.ctx.state === "suspended") SND.ctx.resume().catch(() => {});
+  if (tier === 1) { beep(880, 0, 0.16, 0.22); beep(1320, 0.19, 0.22, 0.22); beep(880, 0.44, 0.16, 0.18); }
+  else { beep(560, 0, 0.09, 0.07); }
+}
+
+function sndPaint() {
+  const b = $("snd"); if (!b) return;
+  b.textContent = SND.on ? "SOUND ON" : "SOUND OFF";
+  b.style.color = SND.on ? "var(--grn)" : "var(--dim)";
+  b.style.borderColor = SND.on ? "var(--grn-d)" : "var(--line2)";
+}
+
+function sndWire() {
+  const b = $("snd"); if (!b) return;
+  try { SND.on = localStorage.getItem("wf_sound") === "1"; } catch {}
+  // Never claim ON before a gesture has actually unlocked audio.
+  SND.on = false;
+  b.onclick = () => {
+    SND.on = !SND.on;
+    if (SND.on) { sndInit(); if (SND.ctx?.state === "suspended") SND.ctx.resume().catch(() => {}); beep(660, 0, 0.1, 0.09); }
+    try { localStorage.setItem("wf_sound", SND.on ? "1" : "0"); } catch {}
+    sndPaint();
+  };
+  sndPaint();
+}
+
+function addHit(h) {
+  alertSound(h.tier);
+  const box = $("rhits");
+  const row = document.createElement("div");
+  row.className = `rhit t${h.tier}`;
+  row.innerHTML = `<span class="tr">T${h.tier}</span><span class="d">${esc(h.domain)}</span>`;
+  box.prepend(row);
+  while (box.children.length > 9) box.lastChild.remove();
+  // paint the matching lane entry if it is still on screen
+  for (const lane of lanes) for (const it of lane.items) if (it.text === h.domain) it.hit = h.tier;
+  if (h.tier === 1) showCrisis(h);
+}
+
+async function pollLive() {
+  let L; try { L = await (await fetch("/api/live", { cache: "no-store" })).json(); } catch { return; }
+  // Decode marks MEANINGFUL change. A counter ticking every 2s is not
+  // meaningful - scrambling it constantly just makes it unreadable. So the
+  // fast-moving numbers are set plainly; only the hit counts decode.
+  $("rrate").textContent = Math.round(L.rate).toLocaleString("en-US");
+  $("rtot").textContent = L.domains.toLocaleString("en-US");
+  setNum($("rhit"), String(L.hitCount));
+  setNum($("rt1"), String(L.byTier?.[1] || 0));
+  const up = L.fresh ?? L.connected;
+  $("rstat").textContent = up ? "LIVE" : "DOWN · last " + (L.lastAt ? rel(L.lastAt) : "never") + (L.error ? " · " + L.error : "");
+  $("rstat").style.color = up ? "var(--grn)" : "var(--crit)";
+  if (L.crisis) showCrisis(L.crisis);
+}
+
+function openStream() {
+  const es = new EventSource("/api/stream");
+  es.addEventListener("dom", (e) => { try { pushDomains([JSON.parse(e.data)]); } catch {} });
+  es.addEventListener("hit", (e) => { try { addHit(JSON.parse(e.data)); } catch {} });
+  es.onerror = () => { /* EventSource retries on its own */ };
+}
+</script>
+<script>
+/* ── hits, proof labels, outages. Silent by design: nothing here may
+      call addHit() or alertSound(). Each fetch fails on its own, so a dead one
+      leaves the rest of the page alone. ── */
+let X = null, HIT = null, hitErr = null;
+const proofOn = () => !!X?.switches?.proof;
+
+function cfmRows() {
+  if (!proofOn()) return "";
+  const s = X.sec;
+  if (!s) return "";
+  const rows = s.rows || [];
+  const old = s.ok ? "" : `<div class="cfm note">SEC filings feed is down${s.asOf ? ". Showing " + esc(s.asOf.slice(0, 10)) : ""}.</div>`;
+  // Newest one only: at 160% this pane is four lines tall and the claims must stay visible.
+  return old + rows.slice(0, 1).map((c) => `<div class="cfm">${cfmLine(c)}${
+    rows.length > 1 ? ` · <a href="#" onclick="openSec();return false" style="color:var(--grn)">${rows.length - 1} more</a>` : ""}</div>`).join("");
+}
+const cfmLine = (c) => `<span class="pf pf-y">CONFIRMED</span> by <a href="${web(c.url)}" target="_blank" rel="noopener">${esc(c.company)}</a>, SEC ${esc(c.form)} Item 1.05, ${esc(c.filed)}`;
+function openSec() {
+  $("ex").classList.add("on");
+  $("exKind").textContent = "confirmed by the company";
+  $("exTitle").textContent = "SEC cyber filings, last 30 days";
+  $("exWhy").innerHTML = '<span style="font-size:15px">Item 1.05 is where a listed US company reports a material cyber incident. Item 8.01 filings are left out because many are boilerplate.</span>';
+  $("exBody").innerHTML = (X?.sec?.rows || []).map((c) => `<div class="hx">${cfmLine(c)}</div>`).join("");
+}
+
+function outPanel() {
+  const el = $("outs"), o = X?.ioda;
+  if (!X?.switches?.outages || !o) { el.style.display = "none"; return; }
+  el.style.display = "block";
+  const drawn = (cc) => { const e = GEO?.iso?.[cc]; return !GEO || (e && GEO.features.some((f) => +f.id === +e.n)); };
+  const list = (o.rows || []).map((r) => `<b>${esc(r.name)}</b> ${r.ongoing ? "ongoing " : ""}${r.hours}h${drawn(r.cc) ? "" : " (too small for the map)"}`).join(" · ");
+  el.innerHTML = `<b>INTERNET DROPS, CAUSE UNKNOWN:</b> ${list || (o.ok ? "none in the last 24h" : "no data")}` +
+    (o.ok ? "" : ` · feed down${o.asOf ? ", last answer " + rel(o.asOf) + " ago" : ""}`) +
+    (o.faults ? ` · ${o.faults} more left out as a measuring fault` : "") + " · Georgia Tech IODA";
+  el.title = o.faults ? "Those countries all dropped in the same few minutes on one signal, which points to IODA's own measurement and not to real outages." : "";
+}
+
+function hitBar() {
+  const t = $("hitt");
+  $("hitbtn").style.visibility = X && !X.switches.hits ? "hidden" : "visible";
+  if (hitErr) { t.textContent = hitErr; return; }
+  if (!HIT) { t.textContent = "loading"; return; }
+  const open = HIT.recent.filter((h) => !h.checked), n = open.length;
+  t.innerHTML = n ? `<b>${n} name match${n === 1 ? "" : "es"}, CHECK YOUR VERSION</b> · last 30 days · newest ${esc(open[0].day)} ${esc(open[0].gear)}`
+    : "no open name matches in the last 30 days. Not an all-clear.";
+}
+
+function hitRow(h) {
+  const fix = h.fixed ? ` · fixed in ${esc(h.fixed)}` : "";
+  return `<div class="hx"><div class="l1"><a href="${web(h.url)}" target="_blank" rel="noopener">${esc(h.cve)}</a><span>${esc(h.gear)}</span>
+      ${h.checked ? '<span class="ok">CHECKED</span>' : '<span class="go">CHECK YOUR VERSION</span>'}</div>
+    <div>${esc(h.title.slice(0, 220))}</div>
+    <div class="r">${esc(h.day)} · ${esc(h.sources.join(", "))}${h.exploited ? " · being exploited" : ""}${h.ransomware ? " · used by ransomware" : ""}${fix}</div>
+    ${marks(h.cve, HIT.tags)}
+    <div class="r">Our records: ${esc(h.record || "nothing recorded")}</div>
+    ${h.checked ? `<div style="color:var(--grn)">Checked: ${esc(h.checked.proof)} (${esc(h.checked.where)})</div>` : ""}</div>`;
+}
+function openHits() {
+  $("ex").classList.add("on");
+  $("exKind").textContent = "name matches only";
+  $("exTitle").textContent = "Does this hit me?";
+  $("exWhy").innerHTML = '<span style="font-size:15px">A match means the name of something you own appears on a flaw. It does not mean you are affected. Check your version. No match is not an all-clear.</span>';
+  if (!HIT) { $("exBody").innerHTML = `<div class="hnote">${esc(hitErr || "loading")}</div>`; return; }
+  const part = (title, rows, none) => `<div class="hsec">${title} (${rows.length})</div>` + (rows.map(hitRow).join("") || `<div class="hnote">${none}</div>`);
+  $("exBody").innerHTML = part("Last 30 days", HIT.recent, "No name matches. That is not an all-clear.") +
+    part("31 to 90 days", HIT.older, "None.") +
+    part("Only mentioned, may be about another product", HIT.mentioned, "None.") +
+    `<div class="hnote">Looked through ${Object.entries(HIT.looked).map(([k, n]) => n + " from " + esc(k)).join(", ")} for ${HIT.gearCount} kinds of gear.
+      NVD is critical flaws only, GitHub is the newest 40 each sweep, and ENISA is its short public lists, so older or milder flaws can be missing.${
+      HIT.refused.length ? " Gear lines not used: " + esc(HIT.refused.join(", ")) + "." : ""}</div>`;
+}
+
+async function loadExtras() {
+  try {
+    const r = await fetch("/api/extras", { cache: "no-store" }); if (!r.ok) throw 0;
+    X = await r.json();
+  } catch { /* keep what is on screen */ }
+  if (X?.switches.hits) {
+    try {
+      const r = await fetch("/api/hits", { cache: "no-store" });
+      if (r.status === 403) { HIT = null; hitErr = "only shown on the computer running this, or over Tailscale"; }
+      else if (!r.ok) throw 0;
+      else { const h = await r.json(); if (!h.off) { HIT = h; hitErr = null; } }
+    } catch { if (!HIT) hitErr = "matches unavailable right now"; }
+  } else HIT = null;
+  document.querySelectorAll(".sw[data-sw]").forEach((b) => {
+    const on = !!X?.switches?.[b.dataset.sw];
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    b.textContent = b.dataset.sw.toUpperCase() + (X ? (on ? " ON" : " OFF") : " ?");
+  });
+  hitBar(); outPanel(); tiles();
+  if (S) { header(); ranPanel(); expPanel(); advPanel(); drawMap(); }
+}
+/* ── botnet, attacked now, exploit listings, packages. Also silent. ── */
+const plural = (n, w) => n0(n) + " " + w + (n === 1 ? "" : "s");
+const oldTag = (f) => f && !f.ok ? ` · feed down${f.asOf ? ", copy from " + rel(f.asOf) + " ago" : ""}` : "";
+function marks(cve, tags, name) {
+  const a = X?.attackedNow?.rows?.find((r) => r.cve === cve), t = (tags || X?.exploitTags || {})[cve];
+  const on = X?.switches?.exploits && t, p = [];
+  if (a) p.push(`<span class="pf pf-a">ATTACKED: ${plural(a.hits, "hit")} in 7 days, ${plural(a.distinctIps, "IP")}${a.trend ? ", " + esc(a.trend) : ""}</span>`);
+  if (on && t.metasploit) p.push('<span class="pf pf-x">EXPLOIT: METASPLOIT</span>');
+  if (on && t.exploitDb) p.push('<span class="pf pf-x">EXPLOIT: EXPLOIT-DB</span>');
+  if (on && t.metasploitAuxiliary) p.push('<span class="pf pf-s">METASPLOIT AUXILIARY</span>');
+  if (on && t.nucleiTemplate) p.push('<span class="pf pf-s">NUCLEI SCAN TEMPLATE</span>');
+  return p.length ? `<div class="mk">${name ? `<span class="pf pf-s">${esc(cve)}</span>` : ""}${p.join("")}</div>` : "";
+}
+function attackedNote() {
+  const a = X?.attackedNow; if (!a) return "";
+  const here = S.kev.recent.filter((r) => a.rows.some((x) => x.cve === r.cve)).length;
+  return `<div class="cfm note" style="background:#1a0b16;border-color:#5a1830">${a.rows.length ? `<a href="#" onclick="openAttacked();return false">${a.rows.length} CVEs attacked in 7 days</a>, ${here} here.` : "Attack marks: no data."}${oldTag(a)} No mark never means safe: only 5 decoys. OffSeq Mirage</div>`;
+}
+function drawer(kind, title, why, body) {
+  $("ex").classList.add("on"); $("exKind").textContent = kind; $("exTitle").textContent = title;
+  $("exWhy").innerHTML = `<span style="font-size:15px">${why}</span>`; $("exBody").innerHTML = body;
+}
+const link = (u, t) => `<a href="${web(u)}" target="_blank" rel="noopener">${esc(t)}</a>`;
+const MIRAGE = () => link("https://mirage.offseq.com", "OffSeq Mirage") + ", " + link("https://creativecommons.org/licenses/by/4.0/", "CC BY 4.0");
+function openAttacked() {
+  drawer("decoy sensors, last 7 days", "Attacked right now", "Attacks caught by five decoy sensors. A CVE that is not here is not safe, only unseen by those five.",
+    X.attackedNow.rows.map((r) => `<div class="hx"><div class="l1"><span class="tapme" data-kind="cve" data-key="${esc(r.cve)}" style="color:var(--grn)">${esc(r.cve)}</span></div>
+      ${marks(r.cve)}<div class="r">last seen ${esc(fmtWhen(r.lastSeen))}</div></div>`).join("") + `<div class="hnote">Data: ${MIRAGE()}</div>`);
+}
+function attackDossier(cve) {
+  let h = ""; const a = X?.attackedNow, r = a?.rows?.find((x) => x.cve === cve), t = X?.exploitTags?.[cve];
+  if (a) h += `<div class="hsec">Attacked right now</div><div class="hnote">${r ? marks(cve, {}) + `Last seen ${esc(fmtWhen(r.lastSeen))}.` : "Not among the CVEs the five decoy sensors caught in the last 7 days. That does not mean it is safe."} ${MIRAGE()}</div>`;
+  if (X?.exploitTags) {
+    const line = (n, l) => l ? `<div><b>${n}:</b> ${l.map(esc).join(", ")}</div>` : "";
+    h += `<div class="hsec">Ready-made exploit listings</div><div class="hnote">${t ? line("Metasploit exploit", t.metasploit) + line("Exploit-DB", t.exploitDb) + line("Metasploit auxiliary, not an exploit module", t.metasploitAuxiliary) + line("Nuclei scan template", t.nucleiTemplate)
+      : "Not listed in Metasploit, Exploit-DB or nuclei-templates. Exploits can exist elsewhere."}</div>`;
+  }
+  return h;
+}
+function tiles() {
+  const b = X?.botnet, p = X?.poisonedPackages, fe = S?.sources?.find((s) => s.id === "feodo");
+  $("bottile").innerHTML = !b ? "" : `<em>BOTNET</em><b>${b.uniqueIps == null ? "no data" : n0(b.uniqueIps) + " IPs"}</b>${b.uniqueIps == null ? "" : " seen in last 30 days"}${oldTag(b)}` +
+    ` · unvetted: ${Object.entries(b.unvetted.tools).map(([k, n]) => esc(k) + " " + n0(n)).join(", ") || "no data"}`;
+  const g = p?.groups?.[0];
+  $("pkgtile").innerHTML = !p ? "" : `<em>PACKAGES</em><b>${p.asOf ? n0(p.total) + " poisoned" : "no data"}</b>${p.asOf ? " in 7 days" : ""}${oldTag(p)}${g ? ` · newest ${esc(g.ecosystem)}, ${rel(g.published)}` : ""}`;
+}
+function openBotnet() {
+  const b = X?.botnet; if (!b) return;
+  const fe = S?.sources?.find((s) => s.id === "feodo");
+  const line = (k, n) => `<div class="hx"><div class="l1"><span>${esc(k)}</span><span style="margin-left:auto">${n0(n)} IPs</span></div></div>`;
+  const name = (cc) => GEO?.iso?.[cc]?.name || cc;
+  drawer("botnet control servers", b.uniqueIps == null ? "No data" : n0(b.uniqueIps) + " IPs seen in last 30 days", "Seen at some point in the last 30 days. That does not mean they are online now." + esc(oldTag(b)),
+    '<div class="hsec">What they run</div>' + Object.entries(b.tools).sort((x, y) => y[1] - x[1]).map(([k, n]) => line(k, n)).join("") +
+    `<div class="hsec">Suspected, unvetted: AI attack tools</div><div class="hnote">Scan guesses nobody has checked. Kept apart from the count above and off the map.${esc(oldTag(b.unvetted))}</div>` +
+    Object.entries(b.unvetted.tools).map(([k, n]) => line(k, n)).join("") +
+    `<div class="hsec">Where they are hosted</div>` + (b.byCountry.map((c) => line(name(c.k), c.n)).join("") || '<div class="hnote">No country data, so no map dots.</div>') +
+    (b.unplaced ? `<div class="hnote">${b.unplaced} could not be placed.</div>` : "") +
+    (fe?.dataStale ? `<div class="hsec">Feodo Tracker is frozen</div><div class="hnote">Its newest entry is ${esc(fe.newest.slice(0, 10))}, so its ${S.feodo.rows.length} records no longer count as online.</div>` : "") +
+    `<div class="hnote">List: ${link("https://github.com/drb-ra/C2IntelFeeds", "C2IntelFeeds by drb-ra")}, ${link("https://creativecommons.org/licenses/by-nc-sa/4.0/", "CC BY-NC-SA 4.0")}, non-commercial use only.
+      Countries: ${link("https://db-ip.com", "IP Geolocation by DB-IP")}, ${link("https://creativecommons.org/licenses/by/4.0/", "CC BY 4.0")}${b.geoMonth ? ", " + esc(b.geoMonth) : ""}. A hosting country is not where the attacker is.</div>`);
+}
+function openPackages() {
+  const p = X?.poisonedPackages; if (!p) return;
+  drawer("listed by GitHub as malicious", n0(p.total) + " poisoned packages in 7 days", "Grouped by ecosystem and hour, because they arrive in floods. Not compared with what you have installed, and not counted in any score." + (p.complete ? "" : " The week is not fully loaded yet.") + esc(oldTag(p)),
+    p.groups.map((g) => { const one = (n) => link(n.url, n.name);
+      return `<div class="hx"><div class="l1"><span>${esc(g.ecosystem)}</span><span>${plural(g.count, "package")}</span><span class="r" style="margin-left:auto">${esc(fmtWhen(g.published))}</span></div>
+        <div style="overflow-wrap:anywhere">${g.names.slice(0, 4).map(one).join(", ")}</div>${g.count > 4 ? `<details><summary>${g.count - 4} more</summary><div style="overflow-wrap:anywhere">${g.names.slice(4).map(one).join(", ")}</div></details>` : ""}</div>`; }).join("") +
+    `<div class="hnote">${link("https://github.com/advisories?query=type%3Amalware", "GitHub Advisory Database")}, CC BY 4.0</div>`);
+}
+const FULL = { kev: "CISA KEV", nvd: "NVD", ghsa: "GitHub advisories", feodo: "Feodo Tracker", ransom: "Ransomware claims", wire: "Press wire", isc: "SANS ISC", advisories: "National CERTs", euvd: "ENISA", ct: "Certificate stream",
+  botnet: "C2IntelFeeds, 30 days", unvetted: "C2IntelFeeds, unvetted", mirage: "OffSeq Mirage", metasploit: "Metasploit index", exploitdb: "Exploit-DB index", nuclei: "Nuclei index", packages: "GitHub malware" };
+const CREDITS = `<div class="hsec">Credits</div><div class="hnote">
+  Ransomware claims: ${link("https://www.ransomware.live", "Ransomware.live")}, non-commercial use.<br>
+  Attack counts: ${link("https://isc.sans.edu", "SANS Internet Storm Center")}.<br>
+  Exploit odds: ${link("https://www.first.org/epss", "EPSS by FIRST")}.<br>
+  Decoy sensors: ${link("https://mirage.offseq.com/data", "OffSeq Cybersecurity")}, CC BY 4.0.<br>
+  Botnet servers: ${link("https://github.com/drb-ra/C2IntelFeeds", "C2IntelFeeds by drb-ra")}, CC BY-NC-SA 4.0.<br>
+  Countries: ${link("https://db-ip.com", "IP Geolocation by DB-IP")}, CC BY 4.0.<br>
+  Internet drops: ${link("https://ioda.inetintel.cc.gatech.edu", "Georgia Tech IODA")}.<br>
+  Packages: ${link("https://github.com/advisories", "GitHub Advisory Database")}, CC BY 4.0.<br>
+  This product uses the NVD API but is not endorsed or certified by the NVD.</div>`;
+function openSources() {
+  const all = [...S.sources, ...(X?.moreSources || [])].sort((a, b) => !!b.dataStale - !!a.dataStale);
+  drawer("every source", "How fresh is the data?", "A feed can answer and still hold old data. OLD means its newest entry is older than expected for that source.",
+    all.map((s) => `<div class="hx"><div class="l1"><span>${esc(FULL[s.id] || s.id)}</span>${s.dataStale ? '<span class="go">OLD</span>' : s.ok ? '<span class="ok">OK</span>' : '<span class="go">DOWN</span>'}</div>
+      <div class="r">newest entry ${s.newest ? esc(s.newest.slice(0, 10)) + ", " + (rel(s.newest) === "now" ? "just now" : rel(s.newest) + " old") : "has no date"}${s.ok ? "" : " · " + esc(s.error || "")}</div></div>`).join("") + CREDITS);
+}
+function extrasWire() {
+  $("bottile").onclick = openBotnet; $("pkgtile").onclick = openPackages; $("oldb").onclick = openSources; $("feeds").onclick = openSources; $("feeds").style.cursor = "pointer";
+  $("hitbtn").onclick = openHits;
+  document.querySelectorAll(".sw[data-sw]").forEach((b) => b.addEventListener("click", async () => {
+    if (!X) return;
+    if (!X.canSwitch) { b.textContent = "ONLY FROM THE HOST"; setTimeout(loadExtras, 2500); return; }
+    b.disabled = true; b.textContent = "...";
+    try {
+      await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: b.dataset.sw, on: !X.switches[b.dataset.sw] }) });
+    } catch {}
+    await loadExtras(); b.disabled = false;
+    try { $("mapframe").contentWindow.loadOutages(); } catch {}
+  }));
+}
+</script>
+<script>
+function render() { if (!S) return; header(); expPanel(); ranPanel(); advPanel(); drawMap(); }
+
+async function loadState() {
+  const r = await fetch("/api/state", { cache: "no-store" });
+  if (!r.ok) throw new Error("no state");
+  S = await r.json(); render();
+}
+async function loadGeo() {
+  const { topology, iso } = await (await fetch("/api/geo", { cache: "force-cache" })).json();
+  const fc = topojson.feature(topology, topology.objects.countries);
+  const names = new Map();
+  for (const [, e] of Object.entries(iso)) names.set(String(+e.n), e.name);
+  for (const f of fc.features) if (f.properties?.name) names.set(String(+f.id), f.properties.name);
+  GEO = { features: fc.features, borders: topojson.mesh(topology, topology.objects.countries, (a, b) => a !== b), iso, names };
+  drawMap(); outPanel();
+}
+
+const btn = $("refresh");
+btn.addEventListener("click", async () => {
+  btn.disabled = true; const was = btn.textContent; btn.textContent = "...";
+  try { await fetch("/api/refresh", { method: "POST" }); await loadState(); }
+  finally { btn.disabled = false; btn.textContent = was; }
+});
+
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("crisis").classList.contains("on")) $("cAck").click();
+});
+
+// clock
+setInterval(() => { $("utc").textContent = new Date().toISOString().slice(11, 19); }, 1000);
+
+(async function boot() {
+  $("utc").textContent = new Date().toISOString().slice(11, 19);
+  sizeRain();
+  requestAnimationFrame(drawRain);
+  uiScaleWire();
+  sndWire();
+  openStream();
+  extrasWire(); loadExtras(); setInterval(loadExtras, 60000);
+  try { await loadState(); } catch { $("exp").innerHTML = '<div class="empty">waiting for first sweep…</div>'; }
+  loadGeo().catch(() => {});
+  wireTaps();
+  loadConverge(); setInterval(loadConverge, 90000);
+  pollLive(); setInterval(pollLive, 2000);
+  setInterval(() => loadState().catch(() => {}), 60000);
+  // keep the screen awake on a stand
+  try { if ("wakeLock" in navigator) await navigator.wakeLock.request("screen"); } catch {}
+})();
+</script>
+</body>
+</html>
+<style>
+/* A drill is the real code path, wearing a label you cannot miss. */
+#crisis.drill{background:#0a1020}
+#crisis.drill::before{background:repeating-linear-gradient(0deg,rgba(124,196,255,.1) 0 2px,transparent 2px 4px)}
+#crisis.drill::after{background:radial-gradient(ellipse at center,transparent 35%,rgba(124,196,255,.26) 100%)}
+#crisis.drill .hdr{color:var(--info);text-shadow:0 0 28px rgba(124,196,255,.7)}
+#crisis.drill .why{color:#b9d9ff}
+#crisis.drill .why b{color:var(--info)}
+#crisis.drill .b{border-color:var(--info);color:var(--info)}
+#crisis.drill .b.p{background:var(--info);color:#06111f}
+#crisis.drill .dom{color:#dcecff}
+.drillnote{position:relative;z-index:1;font:600 11px/1 var(--mono);letter-spacing:.18em;
+  text-transform:uppercase;color:var(--info);border:1px solid var(--info);padding:7px 12px;display:none}
+#crisis.drill .drillnote{display:block}
+</style>
+<script>
+/* DRILL — exercises the real crisis path end to end with a synthetic hit.
+   An alarm nobody has ever seen fire is an alarm nobody knows is broken. */
+const DRILLS = [
+  { domain: "yourbrand-payroll-login.example", term: "yourbrand" },
+  { domain: "secure-yourbrand-billing.example", term: "yourbrand" },
+];
+let drillN = 0;
+function runDrill() {
+  const d = DRILLS[drillN++ % DRILLS.length];
+  const hit = { ...d, tier: 1, at: new Date().toISOString(), seen: 1, drill: true };
+  addHit(hit);
+}
+$("drill").addEventListener("click", runDrill);
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "D" && e.shiftKey) { e.preventDefault(); runDrill(); }
+});
+
+// The drill note is injected once so the markup stays in one place.
+(function () {
+  const n = document.createElement("div");
+  n.className = "drillnote";
+  n.textContent = "drill · no certificate was issued · nothing is wrong";
+  $("crisis").insertBefore(n, $("crisis").querySelector(".acts"));
+})();
+</script>
+<style>
+/* ─── EXPLAIN: tap anything, get everything the terminal knows about it ─── */
+#ex{position:fixed;inset:0;z-index:800;display:none;background:rgba(5,3,10,.82);
+  backdrop-filter:blur(5px);align-items:stretch;justify-content:flex-end}
+#ex.on{display:flex}
+#exp2{width:min(680px,94vw);background:var(--panel);border-left:1px solid var(--pur);
+  display:flex;flex-direction:column;box-shadow:-30px 0 70px rgba(0,0,0,.6);
+  animation:slidein .22s ease-out 1}
+@keyframes slidein{from{transform:translateX(40px);opacity:.4}to{transform:none;opacity:1}}
+#exHead{flex:0 0 auto;padding:16px 18px;border-bottom:1px solid var(--line2);
+  background:linear-gradient(90deg,var(--panel2),transparent)}
+#exKind{font:600 10.5px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--grn)}
+#exTitle{font:700 25px/1.2 var(--mono);color:#fff;margin-top:7px;overflow-wrap:anywhere}
+#exWhy{font:400 12.5px/1.6 var(--mono);color:var(--fg2);margin-top:9px}
+#exBody{overflow-y:auto;flex:1;min-height:0;padding:4px 0 24px}
+#exClose{position:absolute;top:14px;right:18px;z-index:2;font:700 14px/1 var(--mono);
+  color:var(--fg2);background:transparent;border:1px solid var(--line2);width:42px;height:42px;cursor:pointer}
+#exClose:active{background:var(--line2);color:#fff}
+.exsec{padding:13px 18px 4px;font:600 10.5px/1 var(--disp);letter-spacing:.18em;
+  text-transform:uppercase;color:var(--pur-l)}
+.exrow{padding:9px 18px;border-bottom:1px solid #1c1230}
+.exrow .h{display:flex;gap:9px;align-items:baseline}
+.exrow .b{color:var(--fg);overflow-wrap:break-word}
+.exrow .m{color:var(--dim);font-size:11.5px;margin-top:3px}
+.kv{display:grid;grid-template-columns:140px minmax(0,1fr);gap:4px 12px;padding:10px 18px;font-size:12.5px}
+.kv dt{color:var(--dim)}
+.kv dd{margin:0;color:var(--fg);overflow-wrap:break-word}
+.pill{display:inline-block;font:600 10px/1 var(--mono);letter-spacing:.07em;padding:4px 7px;
+  border:1px solid currentColor;margin:0 5px 5px 0;cursor:pointer}
+.tapme{cursor:pointer;border-bottom:1px dotted var(--line2)}
+.tapme:active{color:var(--grn)}
+</style>
+<div id="ex" role="dialog" aria-modal="true">
+  <div id="exp2">
+    <button id="exClose" aria-label="close">✕</button>
+    <div id="exHead"><div id="exKind"></div><div id="exTitle"></div><div id="exWhy"></div></div>
+    <div id="exBody"></div>
+  </div>
+</div>
+<script>
+/* ── EXPLAIN ──────────────────────────────────────────────────────────────
+   Every answer is stitched from the feeds already on screen. Where the
+   terminal does not know something, it says so rather than filling it in. */
+const PLAIN = {
+  cve: "A CVE is one catalogued software flaw. The number is just an id — what matters is whether anyone is actually exploiting it.",
+  epss: "EPSS is a forecast, from FIRST, of how likely this flaw is to be exploited in the next 30 days. It is a probability, not a severity score.",
+  kev: "CISA's Known Exploited Vulnerabilities catalogue. Being on it means exploitation has been OBSERVED, not predicted. US federal agencies get a legal deadline to fix it.",
+  topic: "A product or vendor that several independent authorities are publishing about at the same time.",
+  actor: "A ransomware group, as it names itself on its own leak site. These names are self-chosen and groups rebrand often.",
+  country: "What the feeds attribute to this country: ransomware victims located here, and botnet command servers hosted here. Hosting location is not the same as who is responsible.",
+};
+function closeEx() { $("ex").classList.remove("on"); }
+$("exClose").addEventListener("click", closeEx);
+$("exBody").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-kind]"); if (t) explain(t.dataset.kind, t.dataset.key);
+});
+$("ex").addEventListener("click", (e) => { if (e.target.id === "ex") closeEx(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape") closeEx(); });
+
+const fmtWhen = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace("T", " ") + "Z" : "—");
+function sec(t) { return `<div class="exsec">${esc(t)}</div>`; }
+function rowA(title, meta, url) {
+  return `<div class="exrow"><div class="b">${url ? `<a href="${web(url)}" target="_blank" rel="noopener">${esc(title)}</a>` : esc(title)}</div>
+    <div class="m">${esc(meta)}</div></div>`;
+}
+
+async function explain(kind, key, label) {
+  $("ex").classList.add("on");
+  $("exKind").textContent = kind;
+  $("exTitle").textContent = label || key;
+  $("exWhy").textContent = PLAIN[kind] || "";
+  $("exBody").innerHTML = '<div class="exrow m">reading the feeds…</div>';
+  let d;
+  try { d = await (await fetch(`/api/dossier?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`)).json(); }
+  catch { $("exBody").innerHTML = '<div class="exrow m">could not reach the server</div>'; return; }
+  $("exBody").innerHTML = renderDossier(kind, key, d) ||
+    '<div class="exrow m">Nothing in the current sweep mentions this. That is an absence of evidence in these feeds, not evidence of absence.</div>';
+}
+</script>
+<script>
+function renderDossier(kind, key, d) {
+  let h = "";
+  if (kind === "cve") {
+    const k = d.kev, n = d.nvd;
+    h += `<dl class="kv">
+      <dt>Exploited in the wild</dt><dd>${k ? `<span style="color:var(--crit)">Yes — CISA KEV, added ${esc(k.added)}</span>` : "Not in CISA KEV"}</dd>
+      <dt>Exploit probability</dt><dd>${k?.epss != null ? (k.epss * 100).toFixed(1) + "% (EPSS, next 30 days)" : "not scored"}</dd>
+      <dt>CVSS</dt><dd>${n?.score != null ? n.score + " " + esc(n.severity || "") : "not in the last 7 days of NVD criticals"}</dd>
+      <dt>Attack vector</dt><dd>${esc(n?.vector || "—")}</dd>
+      <dt>Ransomware use</dt><dd>${k ? (k.ransomware ? "Known ransomware campaign use" : "none recorded by CISA") : "—"}</dd>
+      <dt>Federal deadline</dt><dd>${k?.due ? esc(k.due) + (daysTo(k.due) < 0 ? ` <span style="color:var(--high)">(${Math.abs(daysTo(k.due))}d overdue)</span>` : "") : "—"}</dd>
+      <dt>Affects</dt><dd>${k ? esc(k.vendor + " / " + k.product) : "—"}</dd>
+    </dl>`;
+    h += attackDossier(key);
+    if (k?.action) h += sec("What CISA says to do") + `<div class="exrow"><div class="b">${esc(k.action)}</div></div>`;
+    if (n?.desc) h += sec("Description (NVD)") + `<div class="exrow"><div class="b">${esc(n.desc)}</div></div>`;
+    if (d.euvd.length) h += sec("EU view") + d.euvd.map((v) => rowA(v.desc || v.id, `ENISA exploited list · ${fmtWhen(v.published)}`)).join("");
+    if (d.advisories.length) h += sec(`National advisories (${d.advisories.length})`) +
+      d.advisories.map((a) => rowA(a.title, `${a.cc} ${a.agency} · ${fmtWhen(a.publishedAt)}`, a.url)).join("");
+    if (d.ghsa.length) h += sec("Package advisories") + d.ghsa.map((g) => rowA(g.summary, `GitHub · ${g.severity} · ${esc(g.ecosystem || "")} ${esc(g.pkg || "")}`, g.url)).join("");
+    if (d.wire.length) h += sec("Press") + d.wire.map((w) => rowA(w.title, `${w.source} · ${rel(w.publishedAt)}`, w.url)).join("");
+  }
+
+  if (kind === "topic") {
+    const ccs = [...new Set(d.advisories.map((a) => a.cc))];
+    h += `<dl class="kv">
+      <dt>Agencies publishing</dt><dd>${[...new Set(d.advisories.map((a) => a.agency))].join(", ") || "—"}</dd>
+      <dt>Countries</dt><dd>${ccs.join(" ") || "—"}</dd>
+      <dt>Press coverage</dt><dd>${d.wire.length} ${d.wire.length === 1 ? "story" : "stories"}</dd>
+      <dt>In CISA KEV</dt><dd>${d.related.length ? d.related.length + " related entries" : "none"}</dd>
+    </dl>`;
+    if (d.related.length) h += sec("Exploited entries involving this") +
+      d.related.map((r) => `<div class="exrow"><div class="h"><span class="tapme" data-kind="cve" data-key="${esc(r.cve)}" style="color:var(--grn)">${esc(r.cve)}</span>
+        <span class="m" style="margin:0">${r.epss != null ? (r.epss * 100).toFixed(0) + "% EPSS" : ""}</span></div>
+        <div class="m">${esc(r.vendor)} / ${esc(r.product)} — ${esc(r.name)}</div></div>`).join("");
+    if (d.advisories.length) h += sec(`Advisories (${d.advisories.length})`) +
+      d.advisories.map((a) => rowA(a.title, `${a.cc} ${a.agency} · ${fmtWhen(a.publishedAt)}`, a.url)).join("");
+    if (d.wire.length) h += sec("Press") + d.wire.map((w) => rowA(w.title, `${w.source} · ${rel(w.publishedAt)}`, w.url)).join("");
+  }
+
+  if (kind === "actor") {
+    const sectors = {}; for (const v of d.victims) { const s = v.sector && v.sector !== "Not Found" ? v.sector : "unclassified"; sectors[s] = (sectors[s] || 0) + 1; }
+    h += `<dl class="kv">
+      <dt>Claimed victims</dt><dd>${d.victims.length} in the last 100 claims seen</dd>
+      <dt>Countries reached</dt><dd>${esc(d.countries.join(" ")) || "none attributed"}</dd>
+      <dt>Sectors hit</dt><dd>${Object.entries(sectors).sort((a, b) => b[1] - a[1]).map(([s, n]) => `${esc(s)} (${n})`).join(", ") || "—"}</dd>
+    </dl>`;
+    h += `<div class="exrow m">These are the group's OWN claims, published on their leak site. Victims sometimes dispute them, and a claim is not confirmation of a breach.</div>`;
+    if (d.victims.length) h += sec("Claimed victims") + d.victims.map((v) =>
+      rowA(v.victim, `${v.country === "??" ? "country not attributed" : v.country} · ${v.sector && v.sector !== "Not Found" ? v.sector : "sector unclassified"} · ${v.discovered ? rel(v.discovered) : "—"}`)).join("");
+  }
+
+  if (kind === "country") {
+    h += `<dl class="kv">
+      <dt>Ransomware victims</dt><dd>${d.victims.length} in the last 100 claims</dd>
+      ${X?.botnet ? `<dt>Botnet servers</dt><dd>${(X.botnet.byCountry.find((c) => c.k === key) || { n: 0 }).n} IPs seen in the last 30 days</dd>` : ""}
+      <dt>Feodo Tracker</dt><dd>${d.c2.length} server${d.c2.length === 1 ? "" : "s"}${S.sources.some((s) => s.id === "feodo" && s.dataStale) ? ", old data" : ""}</dd>
+      <dt>Own CERT advisories</dt><dd>${d.advisories.length}</dd>
+    </dl>`;
+    if (d.victims.length) h += sec("Victims located here") + d.victims.map((v) =>
+      `<div class="exrow"><div class="h"><span class="tapme" style="color:var(--pur-l)" data-kind="actor" data-key="${esc(v.group)}">${esc(v.group)}</span></div>
+       <div class="b">${esc(v.victim)}</div><div class="m">${esc(v.sector && v.sector !== "Not Found" ? v.sector : "sector unclassified")} · ${v.discovered ? rel(v.discovered) : "—"}</div></div>`).join("");
+    if (d.c2.length) h += sec("Command servers hosted here (Feodo Tracker)") + d.c2.map((c) =>
+      rowA(`${c.ip}:${c.port}`, `${c.malware} · AS${c.asn} ${c.asName || ""} · first seen ${fmtWhen(c.firstSeen)}`)).join("");
+    if (d.advisories.length) h += sec("This country's own advisories") +
+      d.advisories.map((a) => rowA(a.title, `${a.agency} · ${fmtWhen(a.publishedAt)}`, a.url)).join("");
+  }
+  return h;
+}
+</script>
+<style>
+#mapbox{position:relative;flex:1;min-height:0;background:radial-gradient(ellipse at 50% 45%,#120a24,#07040e 70%)}
+#mapframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+.ctable{flex:0 0 auto;max-height:118px;overflow-y:auto;border-top:1px solid var(--line)}
+.crow{display:grid;grid-template-columns:34px minmax(0,1fr) 46px;gap:9px;align-items:center;
+  padding:7px 12px;border-bottom:1px solid #1c1230;cursor:pointer;min-height:38px}
+.crow:active{background:var(--panel2)}
+.crow .n{text-align:right;color:var(--fg);font-weight:500}
+.crow .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg2)}
+.crow .g{height:4px;background:#1c1230;grid-column:1/-1;margin-top:-4px}
+.crow .g i{display:block;height:4px;background:linear-gradient(90deg,var(--pur-d),var(--grn))}
+</style>
+<style>
+/* ─── CONVERGENCE: what many independent sources are on at once ─── */
+#conv{position:absolute;left:0;right:0;bottom:0;z-index:5;max-height:200px;overflow-y:auto;
+  background:linear-gradient(180deg,#07040ecc,#07040e 18%);border-top:1px solid var(--pur);
+  padding:8px 0 10px}
+#conv h3{margin:0;padding:4px 12px 8px;font:600 10px/1 var(--disp);letter-spacing:.2em;
+  text-transform:uppercase;color:var(--pur-l)}
+.cv{display:grid;grid-template-columns:40px minmax(0,1fr);gap:10px;align-items:center;
+  padding:7px 12px;cursor:pointer;border-bottom:1px solid #180f2a;min-height:40px}
+.cv:active{background:var(--panel2)}
+.cv .s{font:700 17px/1 var(--mono);text-align:right}
+.cv .t{min-width:0}
+.cv .t b{font-weight:600;color:#fff;font-size:13.5px}
+.cv .t div{color:var(--dim);font-size:11px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cv.hot .s{color:var(--crit)}.cv.warm .s{color:var(--high)}.cv .s{color:var(--grn)}
+.row,.crow,.cv,.chip{ -webkit-tap-highlight-color:rgba(169,85,247,.2) }
+</style>
+<script>
+/* Tap-to-explain across every panel. Delegation, so re-rendered rows keep working. */
+function wireTaps() {
+  $("exp").onclick = (e) => {
+    const r = e.target.closest(".row"); if (!r) return;
+    const id = r.querySelector(".id")?.textContent?.trim(); if (id) explain("cve", id);
+  };
+  $("ran").onclick = (e) => {
+    const r = e.target.closest(".row"); if (!r || e.target.closest("a")) return;
+    const g = r.querySelector(".ract")?.textContent?.trim(); if (g) explain("actor", g);
+  };
+  $("adv").onclick = (e) => {
+    if (e.target.closest("a")) return;
+    const r = e.target.closest(".row"); if (!r) return;
+    const cve = r.querySelector('.meta[style*="grn"]')?.textContent?.trim().split(/\s+/)[0];
+    if (cve) explain("cve", cve);
+    else { const cc = r.querySelector(".cc")?.textContent?.trim(); if (cc) explain("country", cc); }
+  };
+}
+
+async function loadConverge() {
+  let c; try { c = await (await fetch("/api/converge")).json(); } catch { return; }
+  const box = $("conv");
+  const rows = c.topics.slice(0, 10);
+  box.innerHTML = (rows.length ? rows.map((t) => `<div class="cv ${t.score >= 40 ? "hot" : t.score >= 20 ? "warm" : ""}" data-t="${esc(t.topic)}">
+        <span class="s">${t.score}</span>
+        <span class="t"><b>${esc(t.topic.toUpperCase())}</b><div>${esc(t.why.join(" · "))}${t.cves.length ? " · " + esc(t.cves.slice(0, 2).join(" ")) : ""}</div></span>
+      </div>`).join("")
+      : `<div class="cv"><span class="s">—</span><span class="t"><b>Quiet</b><div>no topic has two or more independent agencies on it right now</div></span></div>`);
+  box.querySelectorAll(".cv").forEach((el) => el.addEventListener("click", () => {
+    if (el.dataset.t) explain("topic", el.dataset.t, el.dataset.t.toUpperCase());
+  }));
+}
+</script>
+<style>
+/* The map owns its pane. Countries are a single scannable strip below it. */
+.e-conv{grid-area:conv}
+#conv{position:static;max-height:none;background:none;border:0;padding:0}
+#conv h3{display:none}
+.cstrip{flex:0 0 auto;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:7px 10px;
+  border-top:1px solid var(--line);background:#0b0617;scrollbar-width:none}
+.cstrip::-webkit-scrollbar{display:none}
+.cpill{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:7px 9px;min-height:34px;
+  border:1px solid var(--line2);cursor:pointer;white-space:nowrap;font-size:12px}
+.cpill:active{background:var(--panel2)}
+.cpill b{color:var(--pur-l);font-weight:600;letter-spacing:.06em}
+.cpill span{color:var(--fg);font-weight:500}
+.cpill i{display:block;width:26px;height:3px;background:#1c1230}
+.cpill i em{display:block;height:3px;background:var(--grn)}
+</style>
+<script>
+/* Country strip: compact, horizontal, tappable. Replaces the stacked table. */
+function drawStrip(rows, max) {
+  $("ctable").innerHTML = rows.slice(0, 16).map((r) => `<div class="cpill" data-cc="${esc(r.k)}">
+      <b>${esc(r.k)}</b><span>${r.n}</span>
+      <i><em style="width:${Math.max(8, (r.n / max) * 100).toFixed(0)}%"></em></i></div>`).join("");
+  $("ctable").querySelectorAll(".cpill").forEach((el) => el.addEventListener("click", () =>
+    explain("country", el.dataset.cc, (GEO && GEO.iso[el.dataset.cc]?.name) || el.dataset.cc)));
+}
+</script>
